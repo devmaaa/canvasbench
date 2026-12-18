@@ -1,0 +1,21 @@
+{
+  "name": "Konva",
+  "package": "konva",
+  "version": "10.13.0",
+  "homepage": "https://konvajs.org",
+  "licence": "MIT",
+  "backends": ["canvas2d"],
+  "deviations": [
+    {
+      "what": "The scene layer has listening: false",
+      "why": "Konva's performance tips recommend it when shapes need no event detection. Nothing in this benchmark handles pointer events, and the other participants keep no hit-testing structure either. It stops Konva drawing a second hit canvas on every draw.",
+      "source": "https://konvajs.org/docs/performance/Listening_False.html"
+    }
+  ],
+  "uncertain": [
+    "Pan and zoom move and scale the Stage. Konva's docs show both stage and layer transforms in examples and state no rule; the stage is used because the culling example in the performance tips reads the view from the stage.",
+    "fillRule is set from the scene on Path shapes. It is a documented Shape attribute in the API typings; the guides do not discuss it.",
+    "The page background is the CSS background of the stage container, not a Konva shape, so the Konva canvas stays transparent.",
+    "Not applied: perfectDrawEnabled(false), because it only changes shapes with opacity below 1 and every node here is opaque; shape caching, because the guide advises against caching simple shapes and cached bitmaps would blur under zoom; Konva.pixelRatio = 1, because it halves the rendered resolution on this machine and every other participant renders at the device pixel ratio."
+  ]
+}

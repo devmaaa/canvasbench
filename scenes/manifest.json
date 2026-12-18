@@ -1,0 +1,22 @@
+{
+  "rects": {
+    "nodes": 10000,
+    "bytes": 1118037,
+    "sha256": "b72712236e3e0865b52ab593f1946f48a84cb930406455ba66c6d53e076454a4"
+  },
+  "mixed": {
+    "nodes": 10000,
+    "bytes": 1630537,
+    "sha256": "81dfe6f90349f9a3ce58d1ac1564f0876a4a4c12b69ce0411695b55dd286b105"
+  },
+  "paths": {
+    "nodes": 2500,
+    "bytes": 2476082,
+    "sha256": "1d3cc0681d2185869f6dc82b94473380859369ac234210404e52d9fb8d4a0472"
+  },
+  "stress": {
+    "nodes": 100000,
+    "bytes": 10018488,
+    "sha256": "6a185fab2828cb41ff4eb7a48b3f14cfbc0d2ee5fcfdc343d25461c6d7352408"
+  }
+}

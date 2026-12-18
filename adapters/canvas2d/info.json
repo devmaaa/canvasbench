@@ -1,0 +1,23 @@
+{
+  "name": "Canvas 2D (no library)",
+  "package": null,
+  "version": null,
+  "homepage": "https://html.spec.whatwg.org/multipage/canvas.html",
+  "licence": "MIT (this adapter)",
+  "backends": ["canvas2d"],
+  "deviations": [
+    {
+      "what": "One Path2D per node, built once in world coordinates at load and rebuilt only for a node that moves.",
+      "why": "This is the baseline: it shows what the browser's own 2D API costs for the same drawing, with the simplest retained structure an application would write. Each frame fills every Path2D in scene order under one camera transform.",
+      "source": "https://developer.mozilla.org/en-US/docs/Web/API/Path2D"
+    },
+    {
+      "what": "Drawing is coalesced into one requestAnimationFrame callback per frame.",
+      "why": "Several changes inside one frame draw once, as every scene library here also does. The callback time is counted as frame CPU time.",
+      "source": "https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame"
+    }
+  ],
+  "uncertain": [
+    "No culling of off-screen nodes. During pan and zoom a few edge nodes leave the view and are still submitted. Pixi and Konva do not cull by default either."
+  ]
+}

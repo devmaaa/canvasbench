@@ -1,0 +1,150 @@
+// Installed before any adapter code is loaded. It observes, it never changes
+// what an adapter draws:
+// - wraps requestAnimationFrame to time every callback an adapter schedules;
+// - records each GPUDevice and WebGL context the page creates, so the harness
+//   can fence them;
+// - estimates WebGPU buffer and texture bytes from creation sizes;
+// - collects WebGPU validation errors and uncaught page errors.
+// It deliberately does not wrap per-draw calls, so instrumentation cost does
+// not grow with the number of draw calls an adapter makes.
+
+export interface GpuAdapterInfo {
+  vendor: string;
+  architecture: string;
+  device: string;
+  description: string;
+}
+
+export const nativeRequestAnimationFrame: (callback: FrameRequestCallback) => number = window.requestAnimationFrame.bind(window);
+
+export const observed = {
+  callbackDurations: [] as number[],
+  gpuDevices: [] as GPUDevice[],
+  gpuAdapters: [] as GpuAdapterInfo[],
+  webglContexts: [] as (WebGLRenderingContext | WebGL2RenderingContext)[],
+  gpuEstimatedBytes: 0,
+  errors: [] as string[],
+};
+
+/** Resolves at the next animation frame with its rAF timestamp. */
+export function nextFrame(): Promise<number> {
+  return new Promise((resolve) => nativeRequestAnimationFrame(resolve));
+}
+
+/** Clears the per-frame callback timings. */
+export function resetCallbacks(): void {
+  observed.callbackDurations = [];
+}
+
+/** Sum of adapter rAF callback time since the last reset. */
+export function callbackTime(): number {
+  let total = 0;
+  for (const duration of observed.callbackDurations) {
+    total += duration;
+  }
+  return total;
+}
+
+function installAnimationFrameTiming(): void {
+  window.requestAnimationFrame = (callback: FrameRequestCallback): number =>
+    nativeRequestAnimationFrame((timestamp) => {
+      const start = performance.now();
+      try {
+        callback(timestamp);
+      } finally {
+        observed.callbackDurations.push(performance.now() - start);
+      }
+    });
+}
+
+function bytesPerTexel(format: string): number {
+  if (/rgba32/.test(format)) return 16;
+  if (/rgba16/.test(format)) return 8;
+  if (/^r8/.test(format)) return 1;
+  return 4;
+}
+
+function installWebGpuObservers(): void {
+  if (!('GPUAdapter' in window)) {
+    return;
+  }
+  const requestDevice = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = async function (this: GPUAdapter, descriptor?: GPUDeviceDescriptor) {
+    const device = await requestDevice.call(this, descriptor);
+    const info = this.info;
+    observed.gpuAdapters.push({ vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description });
+    observed.gpuDevices.push(device);
+    device.addEventListener('uncapturederror', (event) => {
+      observed.errors.push(`WebGPU: ${(event as GPUUncapturedErrorEvent).error.message}`);
+    });
+    return device;
+  };
+
+  const createBuffer = GPUDevice.prototype.createBuffer;
+  GPUDevice.prototype.createBuffer = function (this: GPUDevice, descriptor: GPUBufferDescriptor) {
+    const buffer = createBuffer.call(this, descriptor);
+    trackDestroy(buffer, descriptor.size);
+    return buffer;
+  };
+
+  const createTexture = GPUDevice.prototype.createTexture;
+  GPUDevice.prototype.createTexture = function (this: GPUDevice, descriptor: GPUTextureDescriptor) {
+    const texture = createTexture.call(this, descriptor);
+    const size = descriptor.size as GPUExtent3DDict & number[];
+    const width = size.width ?? size[0];
+    const height = size.height ?? size[1] ?? 1;
+    const layers = size.depthOrArrayLayers ?? size[2] ?? 1;
+    const bytes = width * height * layers * (descriptor.sampleCount ?? 1) * bytesPerTexel(descriptor.format);
+    trackDestroy(texture, bytes);
+    return texture;
+  };
+}
+
+function trackDestroy(resource: GPUBuffer | GPUTexture, bytes: number): void {
+  observed.gpuEstimatedBytes += bytes;
+  const destroy = resource.destroy.bind(resource);
+  let destroyed = false;
+  resource.destroy = () => {
+    if (!destroyed) {
+      destroyed = true;
+      observed.gpuEstimatedBytes -= bytes;
+    }
+    destroy();
+  };
+}
+
+function installWebGlObservers(): void {
+  const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, id: string, options?: unknown) => RenderingContext | null;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, id: string, options?: unknown) {
+    const context = getContext.call(this, id, options);
+    if (context instanceof WebGL2RenderingContext || context instanceof WebGLRenderingContext) {
+      if (!observed.webglContexts.includes(context)) observed.webglContexts.push(context);
+    }
+    return context;
+  } as typeof HTMLCanvasElement.prototype.getContext;
+}
+
+function installErrorObservers(): void {
+  window.addEventListener('error', (event) => observed.errors.push(`Page error: ${event.message}`));
+  window.addEventListener('unhandledrejection', (event) => observed.errors.push(`Unhandled rejection: ${String(event.reason)}`));
+}
+
+export interface MemoryReading {
+  /** Chromium JS heap in use; precise only with --enable-precise-memory-info. */
+  jsHeapBytes: number | null;
+  /** WebGPU only: bytes of buffers and base-level textures created and not destroyed. Null for other backends. */
+  gpuEstimatedBytes: number | null;
+}
+
+export function readMemory(): MemoryReading {
+  const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+  return {
+    jsHeapBytes: memory ? memory.usedJSHeapSize : null,
+    gpuEstimatedBytes: observed.gpuDevices.length ? observed.gpuEstimatedBytes : null,
+  };
+}
+
+installAnimationFrameTiming();
+installWebGpuObservers();
+installWebGlObservers();
+installErrorObservers();

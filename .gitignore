@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.cache/
+# Full-size pixel-check screenshots are about 0.5 MB each; only their difference numbers are committed.
+results/**/*.png
+# Short pipeline checks are not results.
+results/**/*-smoke/

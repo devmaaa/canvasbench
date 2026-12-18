@@ -1,0 +1,481 @@
+{
+  "passport": {
+    "collectedAt": "2026-12-18T10:17:22.820Z",
+    "cpu": {
+      "model": "Apple M4 Pro",
+      "cores": 12,
+      "arch": "arm64"
+    },
+    "memory": {
+      "totalBytes": 25769803776,
+      "freeBytes": 665206784
+    },
+    "os": {
+      "platform": "darwin",
+      "name": "macOS",
+      "version": "27.2.1",
+      "kernel": "Darwin 27.2.0"
+    },
+    "node": "v24.18.0",
+    "browser": {
+      "name": "Google Chrome",
+      "version": "159.0.8154.108",
+      "headless": true,
+      "args": [
+        "--enable-unsafe-webgpu",
+        "--enable-precise-memory-info",
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows"
+      ]
+    },
+    "page": {
+      "crossOriginIsolated": true,
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+      "devicePixelRatio": 2,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "webgpu": {
+        "available": true,
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "device": "",
+        "description": "",
+        "features": [
+          "atomic-vec2u-min-max",
+          "bgra8unorm-storage",
+          "chromium-experimental-sampling-resource-table",
+          "chromium-experimental-subgroup-matrix",
+          "clip-distances",
+          "core-features-and-limits",
+          "depth-clip-control",
+          "depth32float-stencil8",
+          "dual-source-blending",
+          "float32-blendable",
+          "float32-filterable",
+          "indirect-first-instance",
+          "primitive-index",
+          "rg11b10ufloat-renderable",
+          "shader-f16",
+          "subgroup-size-control",
+          "subgroups",
+          "texture-component-swizzle",
+          "texture-compression-astc",
+          "texture-compression-astc-sliced-3d",
+          "texture-compression-bc",
+          "texture-compression-bc-sliced-3d",
+          "texture-compression-etc2",
+          "texture-compression-unaligned",
+          "texture-formats-tier1",
+          "texture-formats-tier2",
+          "timestamp-query"
+        ]
+      },
+      "webgl2": {
+        "available": true,
+        "vendor": "Google Inc. (Apple)",
+        "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Pro, Unspecified Version)",
+        "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+      },
+      "refreshMs": 16.66500000000002
+    },
+    "power": {
+      "source": "battery",
+      "lowPowerMode": false,
+      "detail": "Now drawing from 'Battery Power'; powermode            0"
+    },
+    "loadAverage": [
+      4.6767578125,
+      5.33544921875,
+      8.34912109375
+    ]
+  },
+  "records": [
+    {
+      "scene": "rects",
+      "variant": "canvas2d:canvas2d",
+      "file": "rects-canvas2d-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2762000,
+        "candidateInkPixels": 2762000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "rects",
+      "variant": "pixi:webgpu",
+      "file": "rects-pixi-webgpu.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.0479681712962963,
+        "pixelsOver16": 0.0011419753086419754,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0.38671875,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2762000,
+        "candidateInkPixels": 2762000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "rects",
+      "variant": "pixi:webgl",
+      "file": "rects-pixi-webgl.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.5687444058641975,
+        "pixelsOver16": 0.013117283950617283,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 1,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 0.999275887038378,
+        "referenceInkPixels": 2762000,
+        "candidateInkPixels": 2760000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "rects",
+      "variant": "konva:canvas2d",
+      "file": "rects-konva-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.0635576774691358,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0.125,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2762000,
+        "candidateInkPixels": 2762000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "mixed",
+      "variant": "canvas2d:canvas2d",
+      "file": "mixed-canvas2d-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2330000,
+        "candidateInkPixels": 2330000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "mixed",
+      "variant": "pixi:webgpu",
+      "file": "mixed-pixi-webgpu.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.3623148148148148,
+        "pixelsOver16": 0.0066512345679012345,
+        "pixelsOver64": 0.00028935185185185184,
+        "maxBlockDiff": 0.984375,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1.0002145922746781,
+        "referenceInkPixels": 2330000,
+        "candidateInkPixels": 2330500
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "mixed",
+      "variant": "pixi:webgl",
+      "file": "mixed-pixi-webgl.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 1.154380401234568,
+        "pixelsOver16": 0.02535204475308642,
+        "pixelsOver64": 0.00028935185185185184,
+        "maxBlockDiff": 1.94921875,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2330000,
+        "candidateInkPixels": 2330000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "mixed",
+      "variant": "konva:canvas2d",
+      "file": "mixed-konva-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.0606153549382716,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0.12109375,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2330000,
+        "candidateInkPixels": 2330000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "paths",
+      "variant": "canvas2d:canvas2d",
+      "file": "paths-canvas2d-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 3134701,
+        "candidateInkPixels": 3134701
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "paths",
+      "variant": "pixi:webgpu",
+      "file": "paths-pixi-webgpu.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.25747858796296297,
+        "pixelsOver16": 0.006222608024691358,
+        "pixelsOver64": 0.00040200617283950616,
+        "maxBlockDiff": 4.3125,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 0.9996902415892297,
+        "referenceInkPixels": 3134701,
+        "candidateInkPixels": 3133730
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "paths",
+      "variant": "pixi:webgl",
+      "file": "paths-pixi-webgl.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.7435046296296296,
+        "pixelsOver16": 0.019115354938271604,
+        "pixelsOver64": 0.0001257716049382716,
+        "maxBlockDiff": 4.328125,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 0.9996966217830664,
+        "referenceInkPixels": 3134701,
+        "candidateInkPixels": 3133750
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "paths",
+      "variant": "konva:canvas2d",
+      "file": "paths-konva-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.018064621913580246,
+        "pixelsOver16": 0.00000636574074074074,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0.234375,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1.0000006380193838,
+        "referenceInkPixels": 3134701,
+        "candidateInkPixels": 3134703
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "stress",
+      "variant": "canvas2d:canvas2d",
+      "file": "stress-canvas2d-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 3152000,
+        "candidateInkPixels": 3152000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "stress",
+      "variant": "pixi:webgpu",
+      "file": "stress-pixi-webgpu.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.8100623070987655,
+        "pixelsOver16": 0.019290123456790122,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 1.75,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1.0050761421319796,
+        "referenceInkPixels": 3152000,
+        "candidateInkPixels": 3168000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "stress",
+      "variant": "pixi:webgl",
+      "file": "stress-pixi-webgl.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 3.418067322530864,
+        "pixelsOver16": 0.08101851851851852,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 3.796875,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1.00253807106599,
+        "referenceInkPixels": 3152000,
+        "candidateInkPixels": 3160000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "stress",
+      "variant": "konva:canvas2d",
+      "file": "stress-konva-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.16419328703703703,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0.21875,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 3152000,
+        "candidateInkPixels": 3152000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    }
+  ]
+}
