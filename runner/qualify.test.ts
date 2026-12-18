@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { comparePixels, type PixelDiff, type RgbaImage } from './pixel-diff.ts';
-import { PIXEL_THRESHOLD, PIXEL_THRESHOLDS, READBACK_GPU_PATH_MIN_IDLE_MS, qualifyPixels, qualifySample } from './qualify.ts';
+import { PIXEL_THRESHOLD, PIXEL_THRESHOLDS, READBACK_GPU_PATH_MIN_IDLE_MS, qualifyPixels, qualifySample, qualifyState } from './qualify.ts';
 import type { SampleRecord } from './sample.ts';
 
 const BACKGROUND = '#1f2126';
@@ -196,7 +196,8 @@ function sample(overrides: Partial<SampleRecord> = {}): SampleRecord {
       operations: {},
       edits: { workMs: EMPTY, fenceWaitMs: EMPTY, mainThreadMs: EMPTY, cases: { callbacks: 0, synchronous: 0 }, samples: [] },
       fence: { kind: 'webgl2-fence-sync', idleMs: { afterLoad: [0.05], atEnd: [0.05] }, canvas2d: [] },
-      memory: { jsHeapBytes: 1, gpuEstimatedBytes: null, adapter: {} },
+      memory: { jsHeapBytes: 1, jsHeapAfterLoadBytes: 1, gpuEstimatedBytes: null, adapter: {} },
+      deliberateContextLosses: 0,
       errors: [],
     },
     error: null,
@@ -205,6 +206,7 @@ function sample(overrides: Partial<SampleRecord> = {}): SampleRecord {
     power: { source: 'ac', lowPowerMode: false, detail: '' },
     loadAverage: { before: [], after: [] },
     freeMemoryBytes: { before: 0, after: 0 },
+    endState: { diff: comparePixels(grid(64, 32), grid(64, 32), BACKGROUND), errors: [] },
     ...overrides,
   };
 }
@@ -248,4 +250,31 @@ test('a readback-fenced sample qualifies only while idle readbacks look like the
   assert.match(qualifySample(readbackSample([], gpu), 10000).failures.join(), /No idle readback/);
   assert.match(qualifySample(readbackSample(gpu, gpu, false), 10000).failures.join(), /read no canvas/);
   assert.ok(READBACK_GPU_PATH_MIN_IDLE_MS > 0.01 && READBACK_GPU_PATH_MIN_IDLE_MS < 0.25);
+});
+
+test('the timed page must end showing the scene as loaded', () => {
+  const blankEnd = sample({ endState: { diff: comparePixels(grid(640, 320), blank(640, 320), BACKGROUND), errors: [] } });
+  assert.match(qualifySample(blankEnd, 10000).failures.join(), /End of sample, initial view: ink ratio/);
+  const lost = sample({ endState: { diff: comparePixels(grid(64, 32), grid(64, 32), BACKGROUND), errors: ['Context lost: GPUDevice (unknown: gone)'] } });
+  assert.match(qualifySample(lost, 10000).failures.join(), /End of sample: Context lost/);
+  assert.match(qualifySample(sample({ endState: { diff: null, errors: [] } }), 10000).failures.join(), /no screenshot comparison/);
+  // Samples written before the check existed are not judged by it.
+  assert.ok(qualifySample(sample({ endState: undefined as unknown as null }), 10000).passed);
+});
+
+test('a lost context reported during the sample fails it', () => {
+  const base = sample();
+  const lost = sample({ result: { ...base.result!, errors: ['Context lost: WebGL context on a 2880×1800 canvas'] } });
+  assert.match(qualifySample(lost, 10000).failures.join(), /Context lost/);
+});
+
+test('state reasons name the state and the check', () => {
+  const diff = comparePixels(grid(64, 32), grid(64, 32), BACKGROUND);
+  const motion = { movedNodes: 100, checkedNodes: 100, failedNodes: [1, 2], worstNodeMismatch: 1, fewestInformativePixels: 40, outsideChangedPixels: 0, outsideMaxDiff: 0, failures: [] };
+  const failed = qualifyState({ state: 'drag100 +12', operation: 'drag100', limits: 'initial', diff, motion, same: null, sameAs: null, isReference: false, errors: [] });
+  assert.match(failed.failures.join(), /^drag100 \+12: 2 of 100 moved nodes are not drawn where the operation puts them/);
+  const unchecked = qualifyState({ state: 'edit x+2', operation: 'edit', limits: 'zoomed', diff, motion: { ...motion, movedNodes: 1, checkedNodes: 0, failedNodes: [] }, same: null, sameAs: null, isReference: false, errors: [] });
+  assert.match(unchecked.failures.join(), /edit x\+2: only 0 of 1 moved nodes could be checked/);
+  const notRestored = qualifyState({ state: 'drag1 0', operation: 'drag1', limits: 'zoomed', diff, motion: null, same: { changedPixels: 5, maxDiff: 200 }, sameAs: 'drag1 base', isReference: true, errors: [] });
+  assert.match(notRestored.failures.join(), /drag1 0: 5 pixels differ from drag1 base/);
 });

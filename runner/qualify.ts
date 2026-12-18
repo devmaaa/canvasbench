@@ -4,8 +4,11 @@
 import { ZOOMED_VIEW } from '../harness/constants.ts';
 import type { ScreenshotView } from '../harness/results.ts';
 import { median } from '../harness/stats.ts';
+import type { MotionCheck, SameCheck } from './motion-check.ts';
+import { MAX_NODE_MISMATCH, MAX_OUTSIDE_CHANGED_PIXELS, PIXEL_DIFF } from './motion-check.ts';
 import type { PixelDiff } from './pixel-diff.ts';
 import type { SampleRecord } from './sample.ts';
+import type { VerifiedOperation } from './verification.ts';
 
 /**
  * The canvas2d-readback fence is only meaningful while the canvas is
@@ -102,31 +105,97 @@ export function qualifySample(sample: SampleRecord, expectedNodes: number): Qual
     }
   }
   failures.push(...checkReadbackPath(sample));
+  failures.push(...checkEndState(sample));
   return { passed: failures.length === 0, failures: [...new Set(failures)], notes: [] };
 }
 
+/**
+ * The timed page itself: its screenshot at the end of the sample must show the
+ * scene as loaded, as the reference draws it (runner/sample.ts, endState).
+ * Samples recorded before this check existed have no endState and are not judged by it.
+ */
+export function checkEndState(sample: SampleRecord): string[] {
+  const end = sample.endState;
+  if (!end || sample.error) return [];
+  const failures = end.errors.map((error) => `End of sample: ${error}`);
+  if (!end.diff) {
+    failures.push('End of sample: no screenshot comparison');
+    return failures;
+  }
+  failures.push(...qualifyPixels(end.diff, false, [], 'initial', 'End of sample, initial view').failures);
+  return failures;
+}
+
 /** Checks one pixel comparison. The reference itself passes when it drew any ink. */
-export function qualifyPixels(diff: PixelDiff | null, isReference: boolean, screenshotErrors: string[], view: ScreenshotView = 'initial'): Qualification {
+export function qualifyPixels(diff: PixelDiff | null, isReference: boolean, screenshotErrors: string[], view: ScreenshotView = 'initial', label = VIEW_NAMES[view]): Qualification {
   const threshold = PIXEL_THRESHOLDS[view];
   const failures = [...screenshotErrors];
   const notes: string[] = [];
   if (!diff) {
-    failures.push('No pixel comparison');
+    failures.push(`${label}: no pixel comparison`);
     return { passed: false, failures, notes };
   }
   if (isReference) {
-    if (diff.referenceInkPixels === 0) failures.push('Reference drew nothing');
+    if (diff.referenceInkPixels === 0) failures.push(`${label}: reference drew nothing`);
     return { passed: failures.length === 0, failures, notes };
   }
   const largest = diff.maxBlockDiff.toFixed(1);
   if (diff.maxBlockDiff > threshold.missingObjectBlockDiff) {
     const share = (diff.blocksOver16 * 100).toFixed(3);
-    failures.push(`${VIEW_NAMES[view]}: a block differs by ${largest} (limit ${threshold.missingObjectBlockDiff}); ${share} % of blocks differ by more than 16`);
+    failures.push(`${label}: a block differs by ${largest} (limit ${threshold.missingObjectBlockDiff}); ${share} % of blocks differ by more than 16`);
   } else if (diff.maxBlockDiff > threshold.maxBlockDiff) {
-    notes.push(`${VIEW_NAMES[view]}: largest block difference ${largest}, above ${threshold.maxBlockDiff}, within the missing-object limit ${threshold.missingObjectBlockDiff}`);
+    notes.push(`${label}: largest block difference ${largest}, above ${threshold.maxBlockDiff}, within the missing-object limit ${threshold.missingObjectBlockDiff}`);
   }
   if (diff.inkRatio < threshold.inkRatioMin || diff.inkRatio > threshold.inkRatioMax) {
-    failures.push(`${VIEW_NAMES[view]}: ink ratio ${diff.inkRatio.toFixed(4)} outside ${threshold.inkRatioMin}–${threshold.inkRatioMax}`);
+    failures.push(`${label}: ink ratio ${diff.inkRatio.toFixed(4)} outside ${threshold.inkRatioMin}–${threshold.inkRatioMax}`);
   }
   return { passed: failures.length === 0, failures, notes };
+}
+
+/**
+ * Of the nodes an operation moved, at least this share must be checkable by
+ * the motion check (enough informative pixels that no other node can touch);
+ * otherwise the state cannot be verified and fails. Correct rows check 55 %
+ * (`paths`, where large paths cover many others) to 100 % of the moved nodes.
+ */
+export const MIN_CHECKED_SHARE = 0.25;
+
+export interface StateCheck {
+  state: string;
+  operation: VerifiedOperation;
+  limits: ScreenshotView;
+  diff: PixelDiff | null;
+  motion: MotionCheck | null;
+  same: SameCheck | null;
+  sameAs: string | null;
+  isReference: boolean;
+  errors: string[];
+}
+
+/** Checks one verified state: the comparison with the reference, the motion check and the return check. Every reason names the state. */
+export function qualifyState(check: StateCheck): Qualification {
+  const label = check.limits === 'zoomed' && check.state !== 'zoomed' ? `${check.state} (magnified view)` : check.state === 'initial' || check.state === 'zoomed' ? VIEW_NAMES[check.limits] : check.state;
+  const result = qualifyPixels(check.diff, check.isReference, check.errors.map((error) => `${check.state}: ${error}`), check.limits, label);
+  const failures = [...result.failures];
+  const motion = check.motion;
+  if (motion) {
+    if (motion.failedNodes.length) {
+      const worst = (motion.worstNodeMismatch * 100).toFixed(0);
+      failures.push(
+        `${check.state}: ${motion.failedNodes.length} of ${motion.movedNodes} moved nodes are not drawn where the operation puts them ` +
+          `(first: node ${motion.failedNodes[0]}; worst node ${worst} % of its checked pixels wrong, limit ${MAX_NODE_MISMATCH * 100} %)`,
+      );
+    }
+    const needed = Math.max(1, Math.ceil(motion.movedNodes * MIN_CHECKED_SHARE));
+    if (motion.checkedNodes < needed) {
+      failures.push(`${check.state}: only ${motion.checkedNodes} of ${motion.movedNodes} moved nodes could be checked (need ${needed})`);
+    }
+    if (motion.outsideChangedPixels > MAX_OUTSIDE_CHANGED_PIXELS) {
+      failures.push(`${check.state}: ${motion.outsideChangedPixels} pixels changed by more than ${PIXEL_DIFF} away from the moved nodes (largest difference ${motion.outsideMaxDiff})`);
+    }
+  }
+  if (check.same && check.same.changedPixels > MAX_OUTSIDE_CHANGED_PIXELS) {
+    failures.push(`${check.state}: ${check.same.changedPixels} pixels differ from ${check.sameAs} by more than ${PIXEL_DIFF} (largest ${check.same.maxDiff}); the return did not restore it`);
+  }
+  return { passed: failures.length === 0, failures, notes: result.notes };
 }

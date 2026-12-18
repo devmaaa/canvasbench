@@ -4,8 +4,9 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { DEVICE_SCALE_FACTOR, VIEWPORT } from '../harness/constants.ts';
 
 export const CHROME_ARGS = [
-  // WebGPU is on by default on macOS and Windows; Linux still needs this flag.
-  '--enable-unsafe-webgpu',
+  // WebGPU is on by default on macOS and Windows, so participants run in the
+  // browser users get. Linux still needs this flag.
+  ...(process.platform === 'linux' ? ['--enable-unsafe-webgpu'] : []),
   // Without it performance.memory is bucketed and delayed.
   '--enable-precise-memory-info',
   // Keep timers and rAF running at full rate in a background or headless window.

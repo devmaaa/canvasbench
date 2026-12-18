@@ -42,7 +42,9 @@ export interface Adapter {
    * For this and every other change below, the harness measures work time
    * (harness/work.ts): it waits for the requestAnimationFrame callbacks the call
    * scheduled, or fences right after the call if it scheduled none. Drawing
-   * from a loop started before the call is therefore not observed.
+   * from a loop started before the call is therefore not observed, and an
+   * adapter that draws that way fails operation verification (METHODOLOGY.md;
+   * adapters/controls/late-frame.ts is such an adapter).
    */
   load(scene: Scene): void | Promise<void>;
 

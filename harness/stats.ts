@@ -87,8 +87,9 @@ export function acrossRuns(values: readonly number[]): AcrossRuns {
 }
 
 /**
- * Frames the browser skipped, from rAF timestamps: an interval of k refresh
- * periods means k - 1 frames were missed. A scheduling proxy, not compositor telemetry.
+ * Missed rAF intervals: an interval between successive requestAnimationFrame
+ * timestamps of k refresh periods counts k - 1. This is a scheduling proxy, not
+ * a count of frames that failed to reach the display (no compositor telemetry).
  */
 export function missedFrames(intervals: readonly number[], refreshMs: number): number {
   let missed = 0;

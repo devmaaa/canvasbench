@@ -5,6 +5,7 @@ dist/
 results/**/*.png
 # Short pipeline checks are not results.
 results/**/*-smoke/
+results/**/*-smoke-*/
 
 # Local settings and credentials
 .claude/settings.local.json

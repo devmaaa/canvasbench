@@ -1,14 +1,16 @@
-// The measurement protocol, run inside the page. One call to start() and one
-// to run() per fresh browser context.
+// The measurement protocol, run inside the page. Per fresh browser context:
+// start(), then runLoad() and runBlocks(). The runner forces a garbage
+// collection and reads the JS heap between and after them (runner/sample.ts).
 
 import type { Adapter, Backend } from '../adapters/contract.ts';
 import { registry } from '../adapters/registry.ts';
+import { controls } from '../adapters/controls/registry.ts';
 import type { Camera, Scene } from '../scenes/types.ts';
-import { callbackTime, nextFrame, observed, readMemory, resetCallbacks } from './instrument.ts';
+import { callbackTime, freezeCallbacks, nextFrame, observed, resetCallbacks } from './instrument.ts';
 import { checkFenceTargets, describeCanvas2d, fence, idleFenceCost } from './fence.ts';
 import { median, missedFrames, percentiles } from './stats.ts';
-import { BACKGROUND, VIEWPORT, ZOOMED_VIEW } from './constants.ts';
-import type { LoadResult, Operation, OperationResult, RunOptions, RunResult, ScreenshotView, StartInfo, WorkSample, WorkSeries } from './results.ts';
+import { BACKGROUND, VIEWPORT } from './constants.ts';
+import type { BlocksResult, LoadPhaseResult, LoadResult, Operation, OperationResult, RunOptions, StartInfo, WorkSample, WorkSeries } from './results.ts';
 import { measureWork, summariseWork } from './work.ts';
 
 /** The combined and isolated camera paths complete one sine period in this time. */
@@ -18,7 +20,7 @@ let adapter: Adapter | null = null;
 let scene: Scene | null = null;
 let refreshMs = 16.667;
 
-function requireStarted(): { adapter: Adapter; scene: Scene } {
+export function requireStarted(): { adapter: Adapter; scene: Scene } {
   if (!adapter || !scene) {
     throw new Error('start() has not completed');
   }
@@ -63,7 +65,12 @@ export async function start(participant: string, backend: Backend, sceneName: st
   if (!container) {
     throw new Error('#stage element missing');
   }
-  const module = await registry[participant].load();
+  // Controls (adapters/controls) are never participants, but `npm run controls` loads them by name.
+  const entry = registry[participant] ?? controls[participant];
+  if (!entry) {
+    throw new Error(`Unknown participant ${participant}`);
+  }
+  const module = await entry.load();
   adapter = await module.create({
     backend,
     container,
@@ -203,6 +210,20 @@ async function measureWorkFrames(target: Adapter, data: Scene, operation: Operat
   return measureChanges(target, frames, (i) => mutate(target, data, operation, ((i / frames) * (durationMs / PATH_PERIOD_MS)) * 2 * Math.PI));
 }
 
+/**
+ * Applies a change outside every timer and settles it the way a timed change
+ * is settled (measureWork), so the next block starts from a finished frame.
+ */
+async function settle(target: Adapter, change: () => void): Promise<void> {
+  await measureWork(change, target.fenceKind);
+}
+
+/** Puts the dragged nodes back at their scene positions, so the next block starts from the scene as loaded. */
+async function restoreDrag(target: Adapter, operation: Operation): Promise<void> {
+  const count = dragCountOf(operation);
+  if (count > 0) await settle(target, () => target.drag(count, 0));
+}
+
 async function measureEdits(target: Adapter, data: Scene, samples: number): Promise<WorkSeries> {
   target.select(0);
   target.setCamera(data.camera);
@@ -211,51 +232,58 @@ async function measureEdits(target: Adapter, data: Scene, samples: number): Prom
   await fence(target.fenceKind);
   const firstX = data.nodes[0].x;
   // Alternate between two positions so every edit changes the scene.
-  return measureChanges(target, samples, (i) => target.edit(0, firstX + (i % 2 ? 1 : 2)));
+  const series = await measureChanges(target, samples, (i) => target.edit(0, editX(firstX, i)));
+  await settle(target, () => target.edit(0, firstX));
+  return series;
 }
 
-export async function run(options: RunOptions): Promise<RunResult> {
+/** The x position of edit `index`: the two positions alternate, so every edit changes the scene. */
+export function editX(firstX: number, index: number): number {
+  return firstX + (index % 2 ? 1 : 2);
+}
+
+let idleAfterLoad: number[] = [];
+
+/** Load, then the idle fence cost after it. The runner reads the heap after this phase. */
+export async function runLoad(): Promise<LoadPhaseResult> {
   const { adapter: target, scene: data } = requireStarted();
   const load = await measureLoad(target, data);
   await nextFrame();
   await nextFrame();
-  const idleAfterLoad = await idleFenceCost(target.fenceKind);
+  idleAfterLoad = await idleFenceCost(target.fenceKind);
+  return { load, errors: [...observed.errors] };
+}
 
-  const operations: RunResult['operations'] = {};
+/**
+ * Every motion block and the edits. Each block starts from the scene as loaded
+ * and leaves it that way, so the sample ends with the initial camera and every
+ * node at its scene position (METHODOLOGY.md, "The sample protocol").
+ */
+export async function runBlocks(options: RunOptions): Promise<BlocksResult> {
+  const { adapter: target, scene: data } = requireStarted();
+  const operations: BlocksResult['operations'] = {};
   for (const operation of options.operations) {
     const duration = operation.startsWith('drag') ? options.dragDurationMs : options.durationMs;
     const result = await measureOperation(target, data, operation, duration);
+    await restoreDrag(target, operation);
     result.work = await measureWorkFrames(target, data, operation, duration, options.fencedFrames);
+    await restoreDrag(target, operation);
     operations[operation] = result;
   }
   const edits = await measureEdits(target, data, options.editSamples);
+  // From here on adapter callbacks are held back until the runner has taken the
+  // end-of-sample screenshot (runner/sample.ts), so that screenshot shows the
+  // frame the last restore finished with, not one the adapter drew later. The
+  // idle fences that follow then also run with nothing new drawn.
+  freezeCallbacks();
   await nextFrame();
   const idleAtEnd = await idleFenceCost(target.fenceKind);
   return {
-    load,
     operations,
     edits,
     fence: { kind: target.fenceKind, idleMs: { afterLoad: idleAfterLoad, atEnd: idleAtEnd }, canvas2d: describeCanvas2d() },
-    memory: { ...readMemory(), adapter: target.memory() },
+    adapterMemory: target.memory(),
+    deliberateContextLosses: observed.deliberateContextLosses,
     errors: [...observed.errors],
   };
-}
-
-function viewCamera(view: ScreenshotView, initial: Camera): Camera {
-  if (view === 'initial') return initial;
-  const zoom = initial.zoom * ZOOMED_VIEW.zoomFactor;
-  return { x: ZOOMED_VIEW.centerX - VIEWPORT.width / 2 / zoom, y: ZOOMED_VIEW.centerY - VIEWPORT.height / 2 / zoom, zoom };
-}
-
-/** Loads the scene, shows it through the camera of `view` and waits until it is drawn, for the pixel check. */
-export async function prepareScreenshot(view: ScreenshotView): Promise<{ errors: string[] }> {
-  const { adapter: target, scene: data } = requireStarted();
-  await target.load(data);
-  target.setCamera(viewCamera(view, data.camera));
-  for (let i = 0; i < 10; i++) {
-    await nextFrame();
-  }
-  await fence(target.fenceKind);
-  await nextFrame();
-  return { errors: [...observed.errors] };
 }

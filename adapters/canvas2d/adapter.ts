@@ -4,7 +4,7 @@
 // transform. No culling, no batching by colour: nothing a library could not do too.
 
 import type { Adapter, AdapterOptions } from '../contract.ts';
-import type { Camera, PathCommand, SceneNode } from '../../scenes/types.ts';
+import type { Camera, PathCommand, Scene, SceneNode } from '../../scenes/types.ts';
 
 interface DrawItem {
   path: Path2D;
@@ -56,7 +56,19 @@ function getContext2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   return context;
 }
 
-export async function create(options: AdapterOptions): Promise<Adapter> {
+/** The Canvas 2D drawing without frame scheduling. The adapter below schedules it; adapters/controls reuse it. */
+export interface Canvas2dRenderer {
+  load(scene: Scene): void;
+  setCamera(camera: Camera): void;
+  /** Moves node `index` to world x `x`. */
+  moveNode(index: number, x: number): void;
+  /** Scene x of node `index`. */
+  sceneX(index: number): number;
+  draw(): void;
+  dispose(): void;
+}
+
+export function createRenderer(options: AdapterOptions): Canvas2dRenderer {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(options.width * options.pixelRatio);
   canvas.height = Math.round(options.height * options.pixelRatio);
@@ -68,7 +80,6 @@ export async function create(options: AdapterOptions): Promise<Adapter> {
   let nodes: SceneNode[] = [];
   let items: DrawItem[] = [];
   let camera: Camera = { x: 0, y: 0, zoom: 1 };
-  let framePending = false;
 
   function makeItem(node: SceneNode, x: number): DrawItem {
     let fill: DrawItem['fill'] = node.fill === false ? null : node.color;
@@ -86,26 +97,54 @@ export async function create(options: AdapterOptions): Promise<Adapter> {
     };
   }
 
+  return {
+    load(scene) {
+      nodes = scene.nodes;
+      camera = scene.camera;
+      items = scene.nodes.map((node) => makeItem(node, node.x));
+    },
+    setCamera(next) {
+      camera = next;
+    },
+    moveNode(index, x) {
+      items[index] = makeItem(nodes[index], x);
+    },
+    sceneX(index) {
+      return nodes[index].x;
+    },
+    draw() {
+      const ratio = options.pixelRatio;
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.fillStyle = options.background;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const scale = ratio * camera.zoom;
+      context.setTransform(scale, 0, 0, scale, -camera.x * scale, -camera.y * scale);
+      context.lineJoin = 'round';
+      for (const item of items) {
+        if (item.fill !== null) {
+          context.fillStyle = item.fill;
+          context.fill(item.path, item.fillRule);
+        }
+        if (item.stroke) {
+          context.strokeStyle = item.stroke.color;
+          context.lineWidth = item.stroke.width;
+          context.stroke(item.path);
+        }
+      }
+    },
+    dispose() {
+      canvas.remove();
+    },
+  };
+}
+
+export async function create(options: AdapterOptions): Promise<Adapter> {
+  const renderer = createRenderer(options);
+  let framePending = false;
+
   function draw(): void {
     framePending = false;
-    const ratio = options.pixelRatio;
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.fillStyle = options.background;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    const scale = ratio * camera.zoom;
-    context.setTransform(scale, 0, 0, scale, -camera.x * scale, -camera.y * scale);
-    context.lineJoin = 'round';
-    for (const item of items) {
-      if (item.fill !== null) {
-        context.fillStyle = item.fill;
-        context.fill(item.path, item.fillRule);
-      }
-      if (item.stroke) {
-        context.strokeStyle = item.stroke.color;
-        context.lineWidth = item.stroke.width;
-        context.stroke(item.path);
-      }
-    }
+    renderer.draw();
   }
 
   function requestDraw(): void {
@@ -115,20 +154,14 @@ export async function create(options: AdapterOptions): Promise<Adapter> {
     }
   }
 
-  function moveNode(index: number, x: number): void {
-    items[index] = makeItem(nodes[index], x);
-  }
-
   return {
     fenceKind: 'canvas2d-readback',
     load(next) {
-      nodes = next.nodes;
-      camera = next.camera;
-      items = next.nodes.map((node) => makeItem(node, node.x));
+      renderer.load(next);
       requestDraw();
     },
     setCamera(next) {
-      camera = next;
+      renderer.setCamera(next);
       requestDraw();
     },
     select() {
@@ -136,19 +169,19 @@ export async function create(options: AdapterOptions): Promise<Adapter> {
     },
     drag(count, dx) {
       for (let i = 0; i < count; i++) {
-        moveNode(i, nodes[i].x + dx);
+        renderer.moveNode(i, renderer.sceneX(i) + dx);
       }
       requestDraw();
     },
     edit(index, x) {
-      moveNode(index, x);
+      renderer.moveNode(index, x);
       requestDraw();
     },
     memory() {
       return {};
     },
     dispose() {
-      canvas.remove();
+      renderer.dispose();
     },
   };
 }

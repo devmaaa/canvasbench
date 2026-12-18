@@ -19,7 +19,11 @@ code is right and this document has a bug.
 - **Raw data kept.** Every per-frame value of every sample is written to disk.
   Summaries are rebuilt from those files only.
 - **Known resolution.** Before any comparison, the machine's noise floor is
-  measured. Differences inside it are reported as not distinguishable.
+  measured. A difference is marked only when a paired confidence interval
+  excludes zero and the estimate exceeds that floor.
+- **Complete sessions.** A result folder is one session, described by a
+  manifest written before the first sample. Participants are compared only
+  when the folder holds exactly that session.
 
 ## Scenes
 
@@ -50,10 +54,12 @@ investigation.
 
 - Google Chrome, driven by the version of `playwright-core` pinned in
   `package.json` with `channel: 'chrome'`,
-  headless by default. Flags: `--enable-unsafe-webgpu` (needed on Linux),
-  `--enable-precise-memory-info`, and the three flags that stop background
-  throttling. The hardware backend is used as the browser chooses; no software
-  renderer flag is set.
+  headless by default. Flags: `--enable-precise-memory-info` and the three
+  flags that stop background throttling; on Linux only, also
+  `--enable-unsafe-webgpu`, which WebGPU still needs there. On macOS and
+  Windows WebGPU is on by default, so participants run in the browser users
+  get. The passport records the flags actually passed. The hardware backend
+  is used as the browser chooses; no software renderer flag is set.
 - Viewport 1440 × 900 CSS px, device pixel ratio 2. Every canvas has a
   2880 × 1800 backing store.
 - The page is served by `runner/server.ts` with `Cross-Origin-Opener-Policy:
@@ -68,7 +74,8 @@ investigation.
 
 ## The sample protocol
 
-Code: `harness/protocol.ts`. One sample is one participant, one backend, one scene.
+Code: `harness/protocol.ts`, driven in phases by `runner/sample.ts`. One sample
+is one participant, one backend, one scene.
 
 **Not timed.** Fetching and parsing the scene JSON, loading the adapter chunk,
 creating the renderer (`create`), and measuring the refresh interval (median of
@@ -95,7 +102,12 @@ costs on its own. For Canvas 2D it is also the evidence that the canvas was
 still rasterised on the GPU (see "Is the canvas still on the GPU?").
 
 **Motion.** Five camera or drag paths. Each is measured twice, in two separate
-blocks that start fresh (camera reset, selection set, two frames, fence):
+blocks that start fresh (camera reset, selection set, two frames, fence). After
+each drag block, outside the timers, the dragged nodes are put back at their
+scene positions (`drag(count, 0)`, settled like a timed change), so every block
+starts from the scene as loaded and leaves it that way. Before this, nodes
+0–99 stayed displaced by the last drag offset (about 11.3 px with 60 fenced
+frames), and later blocks measured a slightly different scene:
 
 - `panZoom` (5 s): pan by (60 sin φ, 40 cos φ) CSS px and zoom × (1.1 + 0.1 sin φ),
   with φ = 2π t / 5 s.
@@ -108,16 +120,18 @@ frames. For every frame, the harness records the synchronous mutation time,
 the adapter's rAF callback time until the next frame, their sum (main-thread
 time), and the interval between successive rAF timestamps. Inside a run,
 these become p50/p95/p99 (nearest-rank: the smallest observed sample with at
-least p of the samples at or below it). Missed frames are counted as
-`max(0, round(interval / refresh) − 1)` per interval. This is a scheduling
-proxy, not compositor frame telemetry.
+least p of the samples at or below it). Missed rAF intervals are counted as
+`max(0, round(interval / refresh) − 1)` per interval, and reported as a share
+of all intervals. This is a scheduling proxy, not compositor frame telemetry:
+it counts gaps between `requestAnimationFrame` timestamps, not frames that
+failed to reach the display.
 
 The second block is 60 fenced frames (`--fenced-frames`), each measured as one
 change for work time (see "Work time" below), one after another. The path
 phase advances by frame count, so the 60 frames visit the same path positions
 as the free-running block, however long each frame takes. This gives work time
 p50/p95/p99 per run. The fenced frames are never mixed into the main-thread,
-interval or missed-frame statistics. The sample files keep every fenced frame:
+interval or missed-interval statistics. The sample files keep every fenced frame:
 its case, work time, mutation, tracked callbacks, fence wait, main-thread time,
 frames waited, and the frame-quantised elapsed time (start of the change to the
 end of the fence, idle waiting included), which no table shows.
@@ -127,12 +141,33 @@ Each edit is measured as a change, like a fenced motion frame: main-thread time
 (`edit.mainThread`, mutation plus adapter rAF callbacks) and work time
 (`edit.work`). The earlier edit presented proxy (one frame after the fence) is
 no longer recorded: it was quantised to about two frame intervals for every
-participant.
+participant. After the edits, outside the timers, node 0 is put back at its
+scene x.
 
-**Memory.** Read after the run: `performance.memory.usedJSHeapSize` (precise
-with the flag above), and for WebGPU an estimate of buffer and base-level
-texture bytes created and not destroyed. Driver allocations, mip tails,
-canvas backing stores, WebGL resources and GPU-process memory are not
+**End state.** A sample therefore ends with the scene as loaded: the initial
+camera, every node at its scene position, nothing selected. From the last
+restore on, the adapter's animation-frame callbacks are held back (see
+"Operation verification"); the idle fences at the end run, the heap is read,
+and the runner takes one screenshot of the timed page. It is compared with the
+reference participant's drawing of the loaded scene at the initial camera,
+with the initial-view pixel limits. A wrong final image fails the sample
+("End of sample, initial view: …"). This shows that the page that was timed
+drew the scene, which the separate pixel-check page cannot show.
+
+**Memory.** The page runs in two phases: load (with the idle fences after it),
+then every motion block and the edits. After each phase the runner forces a
+garbage collection through the DevTools protocol
+(`HeapProfiler.collectGarbage`) and reads `performance.memory.usedJSHeapSize`
+(precise with the flag above): `memory.jsHeapAfterLoadBytes` after load and
+`memory.jsHeapBytes` at the end of the sample. Before this, the end value was
+read without a collection and included whatever garbage the blocks had left: in
+a 2-run smoke run, Pixi WebGL on `rects` read 47.8 and 53.2 MiB and Konva on
+`stress` 89.2 and 69.9 MiB. With the collection, every row of the same smoke
+run repeated within 0.2 MiB. The collection after load runs between load and
+the first block, outside every timer; the blocks therefore start with a
+collected heap. For WebGPU the sample also records an estimate of buffer and
+base-level texture bytes created and not destroyed. Driver allocations, mip
+tails, canvas backing stores, WebGL resources and GPU-process memory are not
 observed. WebGL GPU bytes are reported as unavailable, not as zero.
 
 **Instrumentation.** `harness/instrument.ts` is installed before any adapter
@@ -147,6 +182,22 @@ passed on unchanged. It records every `GPUDevice` requested through
 and collects WebGPU validation errors and uncaught page errors. Contexts of an
 `OffscreenCanvas` are not recorded. It does not wrap per-draw calls, so its
 cost does not grow with the number of draw calls.
+
+It also watches for lost contexts, because a lost WebGL context or WebGPU
+device draws nothing and its fence returns at once: fast, empty frames. It
+listens for `webglcontextlost` on every canvas with a WebGL context and
+`contextlost` on every canvas with a 2D context, and waits on the `lost`
+promise of every `GPUDevice`. The listeners do not call `preventDefault`, so
+the browser handles a loss exactly as without them. A loss fails the sample
+("Context lost: …"). One exception: a WebGL context that the page itself asked
+to lose through `WEBGL_lose_context.loseContext()` (the wrapper on
+`getExtension` notes which). PixiJS does this on purpose with the probe context
+of its WebGL support check (`isWebGLSupported`), on every page that starts its
+WebGL renderer; failing on it would fail every Pixi WebGL sample. Such losses
+are counted, not judged; every sample records the count
+(`result.deliberateContextLosses`). If a participant lost its drawing context that way,
+its drawing would be missing, and the end-of-sample screenshot and the pixel
+check would catch that instead.
 
 ## Fences
 
@@ -247,6 +298,11 @@ or the frame (the only `requestAnimationFrame` callers in the library are
   that renders whatever changed) schedules nothing during the change, is put in
   the synchronous case and is fenced before it drew. Its work time would be
   wrong. No current participant does this; the adapter contract now says so.
+  Such an adapter now fails qualification instead of producing wrong numbers
+  silently: operation verification and the end-of-sample screenshot both see
+  the frame the fence finished, not a later one (the `late-frame` control,
+  see "Operation verification"). Measuring such adapters correctly is still
+  open.
 - In the callbacks case the fence runs inside the animation-frame phase,
   before Chrome paints and composites that frame. For Canvas 2D the readback
   forces rasterisation of what the callbacks drew, so that rasterisation is
@@ -289,10 +345,11 @@ own overhead. Measured on the test machine (smoke run, 2 runs): about
 0.3–0.4 ms for `canvas2d-readback`, 0.07–0.10 ms for
 `webgpu-submitted-work-done`, and 0.7–1.0 ms for `webgl2-fence-sync`.
 
-Because the signals differ, the summary never gives a "lower"/"higher" verdict
-on a fence-dependent column across fence kinds. It shows both values and the
-difference, labelled as indicative, and names the two kinds. Rows with the same
-kind (Konva against the Canvas 2D reference) get normal verdicts.
+Because the signals differ, the summary never marks a difference on a
+fence-dependent column across fence kinds as resolved. It shows both values,
+the estimate and its interval, labelled as indicative, and names the two
+kinds. Rows with the same kind (Konva against the Canvas 2D reference) are
+judged by the normal rule (see "Statistics across runs").
 
 ### Canvas 2D: the readback fence
 
@@ -397,26 +454,164 @@ Not proven:
   display path pays. That is why fence-dependent columns are only
   indicative across fence kinds.
 
+## Result sessions
+
+A result folder is one session (code: `runner/session/`). Before the first
+sample, `npm run bench` writes `session.json`, the session manifest, and never
+changes it afterwards. It holds:
+
+- a schema version, an id and the start time;
+- the options, the scene digests, the rows (in A/A mode, the two labels and
+  the participant they both measure) and the reference row;
+- the exact set of samples the session will produce (scene × row × run, with
+  file names) and of pixel-check records (scene × state × row);
+- the commit, a SHA-256 of every source file that can affect measurement
+  (`harness/`, `adapters/`, `scenes/`, `runner/` without tests, and the root
+  files that pin versions), and of every built file in `dist/` except
+  `build-info.json`, with the per-file hashes;
+- the noise calibration the session is judged with, copied whole (see "Noise
+  floor"), or none with the reasons.
+
+The manifest is a separate file rather than part of `meta.json` because
+`meta.json` is rewritten when the run finishes; the manifest is created with
+exclusive creation and its hash goes into every sample. Each sample file is
+created once and stamped with the session id, the manifest's hash, the build
+hash measured right before the sample, and an id of its own. The run stops if
+`dist/` changes during a session.
+
+A new session never writes into a folder that holds files: a named folder
+(`--label`, `--out`) is refused, and the default folder of the day gets a
+suffix (`-2`, `-3`, …). `--resume` continues an interrupted session in a named
+folder only when the build hash, options, rows and scene digests are the same;
+it keeps the samples already written and the calibration in the manifest.
+
+The summary reads only the manifest's set. It reports by file name every
+sample that is missing, extra, unreadable, of an unknown schema, written under
+another file name, a copy of another sample (same sample id), from another
+session or build, or written before the manifest last changed, and every
+missing, extra or duplicated pixel record. If there is any such problem, or
+no manifest at all (folders written before sessions existed), the summary
+still shows the tables of what is there, marked incomplete at the top, and
+makes no comparison between participants.
+
 ## Statistics across runs
 
-Each row (participant × backend × scene) has `runs` samples, 7 by default.
+Each row (participant × backend × scene) has `runs` samples, 10 by default.
 Participants are interleaved inside each run, and the order is reversed on
 odd runs. Slow drift (thermal, background load) then affects every
-participant, rather than whichever ran last. For each metric, the summary
-reports the median across runs and the median absolute deviation (MAD,
-unscaled). With an even number of runs, the median is the mean of the two
-middle values. Every per-run value is kept in `summary.json` and in the
-sample files.
+participant, rather than whichever ran last. For each metric, the per-metric
+tables report the median across runs, the median absolute deviation (MAD,
+unscaled) and the range (minimum–maximum across runs): a MAD can hide data
+with two modes, a range cannot. With an even number of runs, the median is the
+mean of the two middle values. Every per-run value is kept in `summary.json`
+and in the sample files.
+
+**Percentiles of small samples.** A nearest-rank p95 of 12 values and a p99 of
+60 values are the maximum. The summary therefore reports a p95 only when every
+run of the row had at least 20 values, and a p99 only with at least 100. Below
+that the cell gives the smallest count and the median of the per-run maxima,
+named as the maximum. With the defaults, a 5 s camera path at 60 Hz (about
+300 free-running frames) supports all three; a 1 s drag path (about 60
+frames) and the 60 fenced frames support p50 and p95 but not p99. The sample
+files keep every percentile as the page computed it.
+
+**Paired differences.** The samples of one run index were taken next to each
+other in time, so each run gives one difference, candidate − reference, for
+each metric (`runner/statistics/`). Runs missing from either row are left out.
+For these differences the summary reports:
+
+- the Hodges–Lehmann estimate: the median of the Walsh averages
+  (d_i + d_j) / 2, i ≤ j;
+- the distribution-free confidence interval that goes with the Wilcoxon
+  signed-rank statistic: [W(k), W(M + 1 − k)] of the M = n(n + 1)/2 sorted
+  Walsh averages, at the smallest exact level 1 − 2 P(W⁺ ≤ k − 1) that is at
+  least 95 %. The null distribution of W⁺ is computed exactly for the actual
+  number of pairs (the number of subsets of {1, …, n} with each sum), with no
+  normal approximation. The level reached is stated in the summary:
+
+| Pairs | 1–5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Exact level | no interval | 96.88 % | 95.31 % | 96.09 % | 96.09 % | 95.12 % | 95.80 % | 95.75 % |
+
+With fewer than 6 pairs, even the widest interval (from the smallest to the
+largest Walsh average) has a level below 95 %. The summary then shows both
+medians and the estimate, says that the number of runs supports no interval,
+and marks nothing.
+
+**What the interval assumes.** The signed-rank interval assumes that the
+paired differences are independent and symmetric around their centre. Under
+"no difference", the two samples of a run are two draws from one
+distribution, so their difference is symmetric whatever that distribution is:
+two modes, rare outliers or skew. Two things can break this:
+
+- *Position in the run.* The reference runs first on even runs and last on
+  odd runs. If position itself changes a value by p, the differences are
+  centred on +p on even runs and −p on odd runs. A seeded simulation
+  (`runner/statistics/paired.test.ts`) shows that this makes the interval
+  more conservative, not less: with p equal to the run-to-run spread, the
+  interval excluded zero in 1.8 % of 20,000 cases at 10 runs (stated 4.9 %),
+  and in none at p three times the spread. It costs power, and with an odd
+  number of runs the estimate is biased by about p/n because one position
+  occurs once more. Even run counts avoid that bias.
+- *Ties.* The exact level holds for continuous data. Missed rAF intervals are
+  counts, often 0 against 0. Ties and zero differences widen the interval: in
+  the simulation, discrete counts were marked in 2.4–2.6 % of cases against a
+  stated 4.7–4.9 %.
+
+**The rule.** A difference is marked **resolved** only when its interval
+excludes zero *and* the estimate is larger than the machine's noise floor for
+that metric (next section). Everything else is "not resolved at this number
+of runs", which is not evidence that the two rows are equal. Only four
+primary metrics can carry a mark:
+
+- load work (`load.work`);
+- pan+zoom work p50 (`panZoom.work.p50`);
+- drag 100 work p50 (`drag100.work.p50`);
+- pan+zoom missed rAF intervals (`panZoom.missed`).
+
+Every comparison is a chance of a false mark, so few metrics carry one. The
+comparison tables of `summary.md` show only these. Every other metric gets its
+estimate and interval in a separate table and in `summary.json`, never
+marked. Across different fence kinds, fence-dependent metrics show both
+values, the estimate and the interval, labelled indicative, never resolved.
+The summary states how many primary comparisons could carry a mark, how many
+do, and how many false marks chance alone would give at most if nothing
+differed: the sum of 1 − level over those comparisons.
+
+Seeded simulation of two rows drawn from the same distribution (mean 10,
+50,000 cases each; floor 1.83 % as on the test machine):
+
+| Data | Runs | Stated (1 − level) | Marked, interval alone | Marked, interval and floor |
+| --- | --- | --- | --- | --- |
+| normal, sd 1 % | 3 / 5 | no interval | 0 % | 0 % |
+| normal, sd 1 % | 7 / 10 | 4.69 % / 4.88 % | 4.72 % / 4.87 % | 0.08 % / 0.01 % |
+| normal, sd 5 % | 7 / 10 | 4.69 % / 4.88 % | 4.69 % / 4.78 % | 4.65 % / 4.76 % |
+| two modes 10 % apart, sd 1 % | 7 / 10 | 4.69 % / 4.88 % | 4.60 % / 4.97 % | 4.01 % / 4.45 % |
+| rare outlier (10 % of runs +30 %) | 7 / 10 | 4.69 % / 4.88 % | 4.77 % / 4.93 % | 1.46 % / 1.25 % |
+
+A real shift of one floor was marked in about half the cases at sd 1 %, and a
+shift of two floors in more than 99.9 %, at both 7 and 10 runs. The previous
+rule (difference of medians against a MAD-based threshold) gave 50 % false
+verdicts on the two-mode data at any number of runs, and issued verdicts from
+a single run.
+
+**A/A control.** `npm run bench -- --aa=konva:canvas2d` measures one
+participant under two row labels (`konva:canvas2d+a` and `+b`), interleaved
+and reversed like two participants, and compares them through the whole
+pipeline. The pixel check runs once and its records serve both labels. The
+summary of an A/A session also applies the rule to every metric that has a
+floor and reports how many would be marked, next to the number chance alone
+would give.
 
 ## Noise floor
 
-`npm run noise` measures the machine before any comparison and writes
+`npm run noise` measures the machine and writes
 `results/<machine>/noise/<time>.json`:
 
 1. **Timer resolution.** The smallest non-zero step of `performance.now()` in
    the page. It was 5 µs, cross-origin isolated, on the test machine.
 2. **Frame intervals.** 300 rAF intervals on a page that draws nothing. In
-   headless Chrome these come from Chrome's own 60 Hz frame source, not the
+   headless Chrome these come from Chrome's own frame source, not the
    display.
 3. **Run-to-run spread.** A fixed deterministic CPU task: fill 400,000 floats
    from xorshift, sort and sum them, about 25 ms. It runs on 15 fresh pages
@@ -424,35 +619,41 @@ sample files.
    reports the median, MAD, minimum and maximum across pages. The checksum must
    match on every page.
 
-From these: let `r` be the larger of the cold and warm MAD/median, and `n` the
-number of runs per row. For normally distributed data, `1.4826 × MAD`
-estimates the standard deviation. The standard error of a median of `n`
-samples is about `1.2533 × sd / √n`. The difference of two independent
-medians has √2 times that error. The smallest relative difference that
-exceeds two standard errors (about a 95 % two-sided interval) is
+The noise floor is the smallest difference the summary treats as practically
+meaningful on this machine. It is not a significance test, and it does not
+shrink with more runs; the interval of the previous section decides whether a
+difference is resolved at all. Let `r` be the larger of the cold and warm
+MAD/median. `1.4826 × r` estimates the relative standard deviation of one
+fresh-page run of a fixed task, and the floor is two of those:
 
-    floor = 2 × √2 × 1.2533 × 1.4826 × r / √n
+    relative floor = 2 × 1.4826 × r
 
-Absolute differences below twice the timer step never count. The committed
-measurement on the test machine
-(`results/apple-m4-pro-12c-24gb-macos-27/noise/2026-12-18T10-16-17.json`) gave
-r = 0.56 %, a floor of 1.12 % at 7 runs. The floor moves between
-measurements, so the summary uses the newest noise file and names it.
-
-The summary compares each participant with the Canvas 2D reference, metric by
-metric (`runner/noise-floor.ts`, `compareRows`). A difference is reported only
-when it exceeds all three of the following. Otherwise the two rows are "not
-distinguishable".
-
-- the machine floor times the larger of the two medians;
-- twice the timer step;
-- two standard errors of the difference, estimated from the two rows' own MADs.
+For a time metric, the floor is that share of the larger of the two medians,
+and at least twice the timer step. For missed rAF intervals, it is the larger
+of the empty page's share of missed intervals and two intervals of the path
+(two refresh intervals over the path's duration: 0.67 % on a 5 s camera path
+at 60 Hz). Memory metrics have no floor and are never marked. The committed
+measurement on mains power
+(`results/apple-m4-pro-12c-24gb-macos-27/noise/2026-12-18T11-41-32.json`) gave
+r = 0.62 %, a floor of 1.83 %.
 
 The floor is a lower bound. It is measured with a pure CPU task, and GPU-bound
-or frame-quantised metrics can be noisier. The per-row term covers that,
-because it uses each row's own spread. With few runs, MAD is a poor estimate
-of spread (with 2 runs it is half the difference of the two values), so
-verdicts from smoke runs are weak.
+or frame-quantised metrics can be noisier; their own spread widens their
+interval, which is what keeps them from being marked.
+
+**Which calibration judges a session.** When a session starts, it takes the
+newest noise file of its machine that fits: page cross-origin isolated, the
+same power source and browser version as the session's passport, and a
+refresh interval within 5 % of the session's. It copies that file whole into
+`session.json`, and notes the newer files it passed over and why. A summary
+uses only that stored calibration, so adding a noise file never changes an
+existing summary. Without a usable calibration the session still runs, and
+its summary says at the top that it makes no comparison. A summary also warns
+when samples measured a refresh interval more than 5 % away from the
+calibration's. `npm run summarize -- <folder> --calibration=<noise file>`
+judges a session with another calibration; the result is written to
+`summary.calibration-<name>.md` and `.json`, which name the calibration and
+list where it does not fit the session.
 
 ## Qualification
 
@@ -468,7 +669,14 @@ sample fails on:
 - for Pixi, a silent fallback to the other backend;
 - for the `canvas2d-readback` fence: no canvas read, or an idle readback
   median below 0.05 ms after load or at the end of the sample ("Canvas left the
-  GPU raster path"; see "Is the canvas still on the GPU?").
+  GPU raster path"; see "Is the canvas still on the GPU?");
+- a lost WebGL context, WebGPU device or 2D context ("Context lost: …"; see
+  "Instrumentation" for the one exception);
+- a final screenshot of the timed page that does not show the scene as loaded
+  ("End of sample, initial view: …"; see "End state").
+
+A row also fails when any state of its operation verification fails (see
+"Operation verification").
 
 A failed row stays in every table, marked failed, with its reasons, and it is
 never used in a comparison. A row with a pixel-check fidelity note (see "Pixel
@@ -479,21 +687,30 @@ Power and load are recorded for every sample, not judged: the power source and
 low-power mode are read before each sample's page is opened, and the load
 average before and after. The summary starts with a warning when any sample,
 or the passport, was on battery power or in low-power mode, and its
-qualification table shows the highest 1-minute load average seen per row.
+qualification table shows the highest 1-minute load average seen per row. As a
+heuristic, not a qualification rule, the summary also warns at the top when a
+sample started or ended with a 1-minute load average above half the number of
+cores, and names those rows. A row also fails when any of its expected samples
+is missing.
 
 ### Pixel check
 
-For each scene, every participant is loaded in a fresh context and shown in
-two views:
+For each scene, every participant is loaded in a fresh context. The page
+first shows the scene in two views, then goes through the operation states
+(see "Operation verification"); the pixel check proper is the two views:
 
 - **initial**: the scene's initial camera, the whole scene;
 - **zoomed**: 4 × the initial zoom, centred on world point (720, 450), the
   middle of the initial view (`ZOOMED_VIEW` in `harness/constants.ts`). It shows
   world x 540–900 and y 337.5–562.5.
 
-For each view, the page waits ten frames, the fence and one more frame, then
-takes a screenshot. Each screenshot is compared with the `canvas2d` reference
-of the same view (`runner/pixel-diff.ts`):
+Each view is one change (the load, then a camera change), settled like a
+timed change and screenshotted as described under "Operation verification".
+Until 2026-12-18 each view had its own page and waited ten frames, the fence
+and one more frame; the numbers below did not change with the new procedure
+(the same run repeated every value of the table to the digit). Each
+screenshot is compared with the `canvas2d` reference of the same view
+(`runner/pixel-diff.ts`):
 
 - the image is divided into 16 × 16 device-pixel blocks, and the mean colour of
   each block is compared. Anti-aliasing differences average out inside a
@@ -600,7 +817,121 @@ below the limit; there, only a loss of more than about 1 % of all objects is
 caught, through the ink ratio. The zoomed view catches a single missing
 object, but only inside its region, which holds about 7 % of the `stress`
 objects. A missing object that is drawn over a same-coloured area is invisible
-in both views. Both views are still images: neither checks motion frames.
+in both views. Both views are still images of the loaded scene; the operations
+are checked separately, below.
+
+### Operation verification
+
+The pixel check alone did not show that a participant performs the operations
+that are timed. An audit replaced Konva's `drag` and `edit` with empty methods:
+the row qualified, and its drag frames were reported as faster than the
+reference. Operation verification closes that hole. Code:
+`runner/verification.ts` (the states), `runner/motion-check.ts` (the check
+that does not need the reference), `runner/screenshots.ts` (the run),
+`harness/verify.ts` (the page side).
+
+**States.** On the same page as the two views, outside every timer, the
+participant goes through these changes, with a screenshot after each:
+
+- `drag1` and `drag100`: `select(count)` and a camera on nodes 0..count-1
+  (`drag… base`), then `drag(count, dx)` with dx = +12, −6 and 0 world px:
+  the largest offset of the timed path, one on the other side, and the return;
+- `edit`: `select(0)` and a camera on node 0 (`edit base`), then
+  `edit(0, x + 2)` and `edit(0, x + 1)`, the two positions the timed edits
+  alternate between, and `edit(0, x)`, the restore.
+
+The camera of a base state shows the moved nodes at every offset of that
+operation, at the largest whole multiple of the initial zoom up to 4 × at which
+they fit with a 4 world px margin: 4 × for one node, 3 × for the first 100
+`stress` nodes, 1 × for the first rows of `rects`, `mixed` and `paths`. A
+whole multiple makes every offset a whole number of device pixels. At 3 × the
+smallest moved object (a `stress` rectangle) is 16.4 × 14.4 device pixels,
+about one block. States at a magnified camera use the zoomed-view limits,
+the others the initial-view limits.
+
+**Settling.** Each change is settled by the rule the timed protocol uses
+(`measureWork`: the change, the animation-frame callbacks it scheduled, the
+fence), starting in a new frame as a timed change does. Then the page holds
+back every adapter animation-frame callback until the screenshot is taken
+(`freezeCallbacks` in `harness/instrument.ts`); the harness's own frames
+still run. This matters: taking a screenshot makes the browser produce
+frames, and an adapter callback that ran in those frames could draw a change
+the harness had already fenced. The `late-frame` control below draws every
+change one frame after the fence. With callbacks held back, it fails every
+operation; in an experiment with them running during the screenshot, it
+passed every motion check on `rects` and `stress`.
+
+**Comparison with the reference.** Every state is compared with the reference
+participant's screenshot of the same state, with the block difference and ink
+ratio limits of the pixel check.
+
+**Motion check.** Every state that moves nodes is also compared with the
+participant's own previous state. This does not depend on the reference, so it
+verifies the reference too. From the scene data, each node has a box: its
+shape, the control points of its curves, half its stroke width, and a 2 device
+px anti-aliasing margin, at its position in that state. Then:
+
+- *Translation.* For each moved node, take every pixel inside its new box
+  where no other node's box reaches, before and after, and where the
+  previous image differs from itself shifted by the movement (the move must
+  change that pixel: a uniform interior proves nothing). There, the new image
+  must equal the previous image shifted by the movement. A node fails when more
+  than 5 % of those pixels differ by more than 24 in some channel. At least a
+  quarter of the moved nodes must have 16 or more such pixels, or the state
+  cannot be verified and fails.
+- *Nothing else.* Pixels outside every moved node's box, before and after,
+  must not change by more than 24.
+- *Return.* The state at offset 0 (and the edit restore) must equal its base
+  state: no pixel may differ by more than 24.
+
+A participant that does not move the nodes, moves only some of them, moves
+them by another amount, or still shows the previous state fails, with a
+reason that names the operation and the state, for example "drag100 +12: 99 of
+100 moved nodes are not drawn where the operation puts them".
+
+Why these tolerances. Measured on the test machine (`npm run pixels`, every
+participant and scene, 9 motion states each):
+
+| | Correct participants | Wrong controls |
+| --- | --- | --- |
+| Pixels changed outside the moved nodes (largest channel difference) | 0 in every state (largest 0) | up to 3.3 million (late-frame) |
+| Worst node: share of its checked pixels wrong | 0.4 % (Pixi WebGPU, `mixed` drag100); 0 % for every Canvas 2D-based row | 46–100 % |
+| Return to the base state | identical (largest difference 0) | up to 3.3 million pixels |
+| Moved nodes checkable | 55 % (`paths` drag100) to 100 % | 0–100 % |
+| Fewest checked pixels of a checked node | 40 (`stress` drag1) | — |
+
+A correct participant draws a node moved by whole device pixels identically,
+so the per-pixel threshold of 24 is not tuned to any participant: it only
+tolerates small driver noise that did not occur. The 5 % per-node limit is 12
+times the worst correct value and 9 times below the best-hidden wrong one.
+The 25 % checkable share sits below the 55 % of `paths`, where large paths
+cover many small ones; the check of a scene with more overlap would need it
+revisited.
+
+**Controls.** `npm run controls` runs the verification on `rects` and `stress`
+for four adapters in `adapters/controls/`, which are never participants:
+
+- `noop-operations`: `drag` and `edit` do nothing;
+- `partial-drag`: a drag moves 1 of the selected nodes;
+- `late-frame`: draws from an animation-frame loop started in `create`, so
+  every change appears one frame after the harness fenced it (the hole that
+  `adapters/contract.ts` documents for such adapters);
+- `known-good`: the Canvas 2D reference under another name.
+
+It exits non-zero unless `noop-operations` fails `drag1`, `drag100` and `edit`
+on the motion check, `partial-drag` fails `drag100` only, `late-frame` fails
+every operation (load and camera on the comparison with the reference, drag
+and edit on the motion check), and `known-good` passes everything. It also
+runs one very short sample of each control (not a timing) and requires the
+end-of-sample check to fail `late-frame` only: `noop-operations` and
+`partial-drag` end with the scene as loaded, so only verification catches them.
+
+**Limits of the verification.** It checks horizontal moves of nodes 0..99 and
+of node 0, at three offsets each, on the canvas that is composited, not every
+timed frame. It holds back animation-frame callbacks only: an adapter that
+drew from a timer or a message after the fence would not be held back. A node
+drawn under others is checked only where nothing else reaches; on `paths`
+45 % of the first 100 nodes have no such pixels.
 
 ## Machine passport
 
@@ -637,7 +968,7 @@ CPU model, core count, memory and OS major version.
   execution, Chrome's rasterisation of Canvas 2D drawing in the GPU process, or
   compositing. For Canvas 2D in particular, it is the time to record drawing
   commands, not to rasterise them. The work-time table and the frame
-  intervals and missed frames of the free-running block are where that hidden
+  intervals and missed rAF intervals of the free-running block are where that hidden
   cost shows.
 - **Work times differ in kind.** The three completion signals include
   different overheads (see "Work time: what each signal includes"), so values
@@ -647,7 +978,7 @@ CPU model, core count, memory and OS major version.
 - **Headless frame timing.** In headless mode, Chrome produces frames at its
   own rate, not at the display's refresh rate: 60 Hz on mains power, and
   30 Hz on battery power on the test machine (refresh interval 33.33 ms in
-  every sample of a battery smoke run). Missed-frame counts are relative to
+  every sample of a battery smoke run). Missed rAF intervals are relative to
   the measured interval.
 - **Shared GPU process.** Samples share one browser process, so shader and
   pipeline caches persist between samples of one result set.

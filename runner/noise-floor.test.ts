@@ -1,59 +1,54 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acrossRuns } from '../harness/stats.ts';
-import { compareRows, floorFromNoiseFile, medianStandardError, minimumRelativeDifference, noiseFloorFrom } from './noise-floor.ts';
+import { calibrationProblems, floorFromNoiseFile, metricFloor, noiseFloorFrom } from './noise-floor.ts';
 
 const close = (actual: number, expected: number, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) < tolerance, `${actual} ≉ ${expected}`);
 
-test('median standard error from MAD', () => {
-  close(medianStandardError(1, 1), 1.2533 * 1.4826);
-  close(medianStandardError(2, 4), (1.2533 * 1.4826 * 2) / 2);
-  assert.equal(medianStandardError(1, 0), Number.POSITIVE_INFINITY);
-});
+const steady = Array.from({ length: 300 }, () => 16.67);
 
-test('minimum relative difference shrinks with the square root of runs', () => {
-  const seven = minimumRelativeDifference(0.02, 7);
-  close(seven, (2 * Math.SQRT2 * 1.2533 * 1.4826 * 0.02) / Math.sqrt(7));
-  close(minimumRelativeDifference(0.02, 28), seven / 2);
-});
+function noiseFile(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    crossOriginIsolated: true,
+    relativeMad: 0.006,
+    timer: { minStepMs: 0.005 },
+    animationFrames: { refreshMs: 16.67, raw: steady },
+    passport: { power: { source: 'ac' }, browser: { version: '159.0.8154.108' } },
+    ...overrides,
+  };
+}
 
-test('noise floor uses twice the timer step as the absolute minimum', () => {
-  const floor = noiseFloorFrom(0.01, 0.005, 7);
+const context = { powerSource: 'ac', browserVersion: '159.0.8154.108', refreshMs: 16.67 };
+
+test('the floor is two machine standard deviations of one run, whatever the number of runs', () => {
+  const floor = noiseFloorFrom(0.006, 0.005, steady, 16.67);
+  close(floor.relative, 2 * 1.4826 * 0.006);
   close(floor.absoluteMs, 0.01);
-  assert.equal(floor.runs, 7);
-  assert.deepEqual(floorFromNoiseFile({ relativeMad: 0.01, timer: { minStepMs: 0.005 } }, 7), floor);
-  assert.throws(() => floorFromNoiseFile({}, 7));
+  assert.equal(floor.idleMissedPercent, 0);
+  assert.deepEqual(floorFromNoiseFile(noiseFile()), floor);
+  assert.throws(() => floorFromNoiseFile({}), /relativeMad/);
+  assert.throws(() => floorFromNoiseFile({ relativeMad: 0.01, timer: { minStepMs: 0.005 } }), /animationFrames/);
 });
 
-test('a difference inside the machine floor is not distinguishable', () => {
-  const floor = noiseFloorFrom(0.02, 0.005, 7); // about 5.6 %
-  const reference = acrossRuns([100, 100, 100, 100, 100, 100, 100]);
-  const candidate = acrossRuns([104, 104, 104, 104, 104, 104, 104]);
-  const result = compareRows(candidate, reference, floor);
-  assert.equal(result.verdict, 'not distinguishable');
-  close(result.differenceMs, 4);
+test('missed intervals on the empty page set the idle share', () => {
+  // 298 intervals of one refresh, one of two (one missed), one of three (two missed): 3 missed of 303.
+  const intervals = [...Array.from({ length: 298 }, () => 16.67), 33.3, 50];
+  close(noiseFloorFrom(0.006, 0.005, intervals, 16.67).idleMissedPercent, (3 / 303) * 100);
 });
 
-test('a difference beyond the floor and both rows\' spread is reported with its sign', () => {
-  const floor = noiseFloorFrom(0.01, 0.005, 7); // about 2.8 %
-  const reference = acrossRuns([100, 101, 99, 100, 102, 98, 100]);
-  const faster = acrossRuns([80, 81, 79, 80, 82, 78, 80]);
-  assert.equal(compareRows(faster, reference, floor).verdict, 'lower');
-  assert.equal(compareRows(reference, faster, floor).verdict, 'higher');
+test('metric floors: times relative to the larger median, missed intervals by path length, memory none', () => {
+  const floor = noiseFloorFrom(0.006, 0.005, steady, 16.67);
+  close(metricFloor('ms', floor, [10, 20], null)!, floor.relative * 20);
+  close(metricFloor('ms', floor, [0.1, 0.2], null)!, 0.01); // below the timer floor
+  close(metricFloor('%', floor, [1, 2], 5000)!, (200 * 16.67) / 5000); // two intervals of a 5 s path
+  assert.equal(metricFloor('%', { ...floor, idleMissedPercent: 5 }, [1, 2], 5000), 5);
+  assert.equal(metricFloor('bytes', floor, [1, 2], null), null);
 });
 
-test('a noisy row widens the threshold beyond the machine floor', () => {
-  const floor = noiseFloorFrom(0.001, 0.005, 7);
-  const reference = acrossRuns([100, 100, 100, 100, 100, 100, 100]);
-  const noisy = acrossRuns([90, 130, 70, 92, 125, 75, 95]); // median 92, MAD 17
-  const result = compareRows(noisy, reference, floor);
-  assert.equal(result.verdict, 'not distinguishable');
-  assert.ok(result.thresholdMs > 10);
-});
-
-test('tiny absolute differences below the timer resolution never count', () => {
-  const floor = noiseFloorFrom(0, 0.005, 7);
-  const reference = acrossRuns([0.02, 0.02, 0.02]);
-  const candidate = acrossRuns([0.012, 0.012, 0.012]);
-  assert.equal(compareRows(candidate, reference, floor).verdict, 'not distinguishable');
+test('a calibration must match the session\'s power, browser and refresh interval', () => {
+  assert.deepEqual(calibrationProblems(noiseFile(), context), []);
+  assert.match(calibrationProblems(noiseFile({ passport: { power: { source: 'battery' }, browser: { version: '159.0.8154.108' } } }), context)[0], /power source battery/);
+  assert.match(calibrationProblems(noiseFile({ passport: { power: { source: 'ac' }, browser: { version: '158.0' } } }), context)[0], /browser 158.0/);
+  assert.match(calibrationProblems(noiseFile({ animationFrames: { refreshMs: 33.33, raw: steady } }), context)[0], /refresh interval 33.33/);
+  assert.match(calibrationProblems(noiseFile({ crossOriginIsolated: false }), context)[0], /cross-origin/);
+  assert.match(calibrationProblems({}, context)[0], /relativeMad/);
 });
