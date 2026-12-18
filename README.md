@@ -10,9 +10,12 @@ camera motion, dragging and single edits. Raw samples are kept for every number.
 
 Each result set records the machine, browser, library versions and scene
 digests. A pixel check compares two static views with a plain Canvas 2D
-reference. It cannot verify every motion frame or edit. Differences reported
-by the comparison tables depend on the measured noise and the comparison
-heuristic. Read the [methodology](METHODOLOGY.md) before interpreting them.
+reference, and operation verification checks that drags and edits really move
+the nodes, at a few positions each, in screenshots outside the timers. It
+cannot verify every timed frame. A difference is marked
+in the comparison tables only when a paired confidence interval excludes zero
+and the estimate exceeds the machine's noise floor; with few runs nothing is
+marked. Read the [methodology](METHODOLOGY.md) before interpreting them.
 
 Disclosure: the maintainer develops Ktav, a canvas engine. Ktav will be added
 later as a participant under the same rules as everyone else.
@@ -68,12 +71,17 @@ but that has not been tried yet.
 ```sh
 npm ci && npm run build     # install pinned versions, generate and verify scenes, production build
 npm run noise               # measure this machine's noise floor (once per machine and session)
-npm run bench               # all participants, all scenes, 7 runs
+npm run bench               # all participants, all scenes, 10 runs
 ```
 
-`npm run bench` writes to `results/<machine>/<date>/`. A full run is 112
-samples of about 25 seconds each (much longer for Konva on `stress`, whose
-fenced frames take over 100 ms each), so expect roughly an hour. Close other applications first, and run on mains power: the
+`npm run bench` writes a new session to `results/<machine>/<date>/` (or
+`<date>-2`, `-3`, … when that folder is taken). A full run is 160 samples
+(4 rows × 4 scenes × 10 runs) of about 25 seconds each (much longer for Konva
+on `stress`, whose fenced frames take over 100 ms each), so expect roughly an
+hour and a half. The default rose from 7 to 10 runs, about 40 % more time,
+because 6 paired runs are the fewest that support any 95 % interval and 10
+give the comparison room to resolve real differences (see METHODOLOGY.md,
+"Statistics across runs"). Close other applications first, and run on mains power: the
 passport records the power source, but it cannot undo its effect.
 
 Useful options (`npm run bench -- --name=value`):
@@ -82,22 +90,25 @@ Useful options (`npm run bench -- --name=value`):
 | --- | --- | --- |
 | `--participants` | all | `canvas2d,pixi,konva`, or single backends such as `pixi:webgl` |
 | `--scenes` | all | `rects,mixed,paths,stress` |
-| `--runs` | 7 | runs per row |
+| `--runs` | 10 | runs per row; even numbers keep the order reversal balanced |
 | `--duration` | 5000 | ms of each camera path |
 | `--drag-duration` | 1000 | ms of each drag path |
 | `--edits` | 12 | single edits per sample |
 | `--fenced-frames` | 60 | fenced frames per motion operation, in a block of their own, for work time (0 turns them off) |
 | `--operations` | all | `panZoom,pan,zoom,drag1,drag100` |
-| `--label` | today's date | name of the result folder |
+| `--label` | today's date | name of the result folder; a named folder that already holds files is refused |
 | `--out` | `results/<machine>/<label>` | result folder |
+| `--resume` | off | continue the interrupted session in `--label` or `--out`; refused unless the build and options are the same |
+| `--aa` | off | A/A control: one `participant:backend` measured under two row labels (`+a`, `+b`), compared like two participants |
 | `--headed` | off | show the browser window instead of running headless |
 
 The static server listens on port 5310; set `CANVAS_BENCH_PORT` to change it.
 
 Other commands:
 
-- `npm run pixels`: only the pixel check (initial and 4× zoomed view), for all participants and scenes, with the difference numbers.
-- `npm run summarize -- <result folder>`: rebuild `summary.json` and `summary.md` from the raw files.
+- `npm run pixels`: only the pixel check (initial and 4× zoomed view) and operation verification (drag and edit states), for all participants and scenes, with the numbers. Writes to `.cache/pixels/` (git-ignored); `--out=<dir>` names another folder.
+- `npm run controls`: a correctness run of the verification itself. Deliberately wrong adapters in `adapters/controls/` (drag and edit doing nothing, a partial drag, a change drawn one frame late) must fail for the expected reason, and the reference under another name must pass; it exits non-zero otherwise. Builds first when the build is missing or older than the sources.
+- `npm run summarize -- <result folder>`: rebuild `summary.json` and `summary.md` from the raw files, judged with the calibration stored in the session. With `--calibration=<noise file>` it writes `summary.calibration-<name>.json` and `.md` instead, which name that calibration; the session's own summary is left as it is.
 - `npm run probe:canvas2d-fence`: does a 1×1 readback wait for Canvas 2D rasterisation (see METHODOLOGY.md).
 - `npm run probe:canvas2d-gpu-path`: does the idle readback tell a GPU-rasterised canvas from a CPU one; the evidence behind the per-sample check.
 - `npm run probe:missing-object`: how much one missing object changes the zoomed pixel-check view; the evidence behind its missing-object limit.
@@ -107,19 +118,27 @@ Other commands:
 
 A result folder holds:
 
+- `session.json`: the session manifest, written once before the first sample and never changed: the exact set of samples and pixel-check states the session produces, its options, the commit, hashes of the source files and of the built files, and the noise calibration it is judged with, copied whole. Every sample file carries the session's id, the manifest's hash and the build hash.
 - `meta.json`: the machine passport, options, scene digests, bundle sizes and the participants' `info.json` files.
 - `samples/`: one JSON file per sample, with every per-frame value.
-- `pixels/`: the screenshots used by the pixel check and their difference numbers.
+- `pixels/`: the screenshots of the pixel check and of operation verification, and their numbers.
 - `summary.json` and `summary.md`: the tables, built only from the files above.
 
 In `summary.md`, each value is the median across runs ± the median absolute
-deviation. Frame values are first summarised as p50/p95/p99 inside each run;
-the table shows the median of those across runs.
+deviation, followed by the range (minimum–maximum across runs): data with two
+modes can hide inside a small MAD but not inside the range. Frame values are
+first summarised as p50/p95/p99 inside each run; the table shows the median of
+those across runs. A p95 is shown only when every run had at least 20 values,
+a p99 only with at least 100; otherwise the cell gives the count and the
+maximum.
 
 - **Main thread** columns are JavaScript time on the page's main thread: the
   mutation plus the adapter's animation-frame callbacks. They exclude GPU work
   and, for Canvas 2D, rasterisation, which Chrome does later in its GPU process.
-  Frame interval and missed frames show when that hidden work delays frames.
+  Frame interval and missed rAF intervals show when that hidden work delays
+  frames. A missed rAF interval is a gap between successive
+  `requestAnimationFrame` timestamps longer than one refresh interval; it is a
+  scheduling proxy, not a frame that failed to reach the display.
 - **Work** columns are how long the participant was busy with one change (a
   frame of motion, the load or an edit) until its completion signal (its
   "fence") reported the work finished: a 1×1 readback for Canvas 2D,
@@ -137,16 +156,31 @@ the table shows the median of those across runs.
   what each signal costs on its own. The motion values come from a separate
   block of fenced frames.
 
-The comparison tables state, for each participant, whether its median is
-lower or higher than the Canvas 2D reference. A difference smaller than the
-noise threshold is reported as "not distinguishable". Work columns of
-rows with different fence kinds show both values and the difference, marked
-indicative, without a verdict. Missed frames show both values without a
-verdict. A row that failed qualification stays in the tables, marked failed,
-with its reasons. A row with a pixel-check fidelity note (a difference too
+The summary checks first that the folder holds exactly the session's samples
+and pixel records, from this session and this build. If anything is missing,
+extra, duplicated or from elsewhere, it lists each problem by file name at the
+top, marks the summary incomplete and makes no comparison. It also makes none
+when the session had no usable calibration.
+
+The comparison tables pair each participant with the Canvas 2D reference run
+by run and show Δ, the Hodges–Lehmann estimate of the difference
+(participant − reference), with its distribution-free confidence interval,
+whose exact level is stated (95.1 % at 10 runs). A difference is marked
+**resolved** only when the interval excludes zero and the estimate exceeds the
+machine's noise floor; everything else is "not resolved at this number of
+runs". Only four primary metrics carry a mark (load work, pan+zoom work p50,
+drag 100 work p50, pan+zoom missed rAF intervals), and the summary states how
+many marks chance alone would produce. Work columns of rows with different
+fence kinds show the estimate and interval marked indicative, never resolved.
+All other metrics have their estimate and interval in a separate table and in
+`summary.json`, never marked. With fewer than 6 runs no interval exists and
+nothing is marked. A row that failed qualification stays in the tables, marked
+failed, with its reasons. A row with a pixel-check fidelity note (a difference too
 small to be a missing object, but larger than the usual limit) qualifies; the
-note and its number are shown next to the participant. If any sample ran on battery power or in low-power mode,
-the summary starts with a warning.
+note and its number are shown next to the participant. If any sample ran on
+battery power or in low-power mode, the summary starts with a warning. It also
+warns, as a heuristic rather than a rule, when a sample started or ended with a
+1-minute load average above half the number of cores, and names the rows.
 
 ## Adding a participant
 
@@ -161,13 +195,14 @@ the summary starts with a warning.
 3. Add one line to [`adapters/registry.ts`](adapters/registry.ts).
 4. Add the library with an exact version: `npm install --save-exact <package>@<version>`.
 5. Run `npm run build`, then `npm run pixels -- --participants=<name>`. The
-   participant must pass the pixel check on every scene, in both views, before
-   its timings mean anything. A fidelity note does not fail it, but it is
-   published next to every timing of that participant.
+   participant must pass the pixel check and operation verification on every
+   scene, in every state, before its timings mean anything. A fidelity note does
+   not fail it, but it is published next to every timing of that participant.
 6. Work time needs the adapter to do its drawing inside the change call, or in
    `requestAnimationFrame` callbacks it schedules during that call. An adapter
-   that draws from a loop it started earlier would be fenced before it drew;
-   see METHODOLOGY.md ("Work time").
+   that draws from a loop it started earlier would be fenced before it drew,
+   and fails verification; see METHODOLOGY.md ("Work time", "Operation
+   verification").
 
 The rule for every adapter: use the library defaults, plus only what that
 library's own documentation recommends for performance. If a usage is not

@@ -54,3 +54,15 @@ export function expandVariants(list: string[]): string[] {
 export function allVariants(): string[] {
   return expandVariants(Object.keys(registry));
 }
+
+/**
+ * A/A control: one variant measured under two row labels, "konva:canvas2d+a"
+ * and "konva:canvas2d+b". The two rows run the same code, so every difference
+ * the summary marks between them is a false mark.
+ */
+export function aaLabels(variant: string): [string, string] {
+  if (!variant.includes(':')) throw new Error(`--aa needs one participant:backend pair, such as konva:canvas2d; got "${variant}"`);
+  parseVariant(variant);
+  return [`${variant}+a`, `${variant}+b`];
+}
+

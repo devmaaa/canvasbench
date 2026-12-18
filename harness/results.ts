@@ -9,9 +9,18 @@ export type Operation = 'panZoom' | 'pan' | 'zoom' | 'drag1' | 'drag100';
 
 export const allOperations: readonly Operation[] = ['panZoom', 'pan', 'zoom', 'drag1', 'drag100'];
 
-/** Pixel-check views: the initial camera, and 4× zoom on a fixed region (constants.ts, ZOOMED_VIEW). */
+/**
+ * Pixel-check limit classes (runner/qualify.ts): 'initial' for states shown at
+ * the scene's initial zoom, 'zoomed' for states shown magnified, such as the 4×
+ * view on a fixed region (constants.ts, ZOOMED_VIEW).
+ */
 export type ScreenshotView = 'initial' | 'zoomed';
 
+/**
+ * The two pixel-check states of the loaded scene. Operation verification adds
+ * further states after them (runner/verification.ts, verificationStates); a
+ * pixel record's `view` holds the state name.
+ */
 export const screenshotViews: readonly ScreenshotView[] = ['initial', 'zoomed'];
 
 export interface StartInfo {
@@ -114,13 +123,41 @@ export interface FenceReport {
   canvas2d: Canvas2dDescription[];
 }
 
+/** What runLoad() returns: the first phase of a sample. */
+export interface LoadPhaseResult {
+  load: LoadResult;
+  errors: string[];
+}
+
+/** What runBlocks() returns: the motion blocks and the edits. */
+export interface BlocksResult {
+  operations: Partial<Record<Operation, OperationResult>>;
+  edits: WorkSeries;
+  fence: FenceReport;
+  adapterMemory: Record<string, number>;
+  /** WebGL contexts the page itself asked to lose (WEBGL_lose_context); not errors, see harness/instrument.ts. */
+  deliberateContextLosses: number;
+  errors: string[];
+}
+
+export interface SampleMemory extends MemoryReading {
+  /** JS heap in use after load, read after a forced garbage collection. jsHeapBytes is the same at the end of the sample. */
+  jsHeapAfterLoadBytes: number | null;
+  /** Participant-specific numbers from Adapter.memory(), at the end of the sample. */
+  adapter: Record<string, number>;
+}
+
+/** One sample's result, assembled by the runner from the phases (runner/sample.ts). */
 export interface RunResult {
   load: LoadResult;
   operations: Partial<Record<Operation, OperationResult>>;
   /** Single committed edits, each measured as a change. */
   edits: WorkSeries;
   fence: FenceReport;
-  memory: MemoryReading & { adapter: Record<string, number> };
+  memory: SampleMemory;
+  /** WebGL contexts the page itself asked to lose (WEBGL_lose_context); not errors, see harness/instrument.ts. */
+  deliberateContextLosses: number;
+  /** Page errors seen by the harness, including lost GPU or canvas contexts ("Context lost: …"). */
   errors: string[];
 }
 

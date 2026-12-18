@@ -13,12 +13,13 @@
     "bench": "node runner/run.ts",
     "noise": "node runner/noise.ts",
     "pixels": "node runner/pixels.ts",
+    "controls": "node runner/controls.ts",
     "summarize": "node runner/summarize.ts",
     "probe:canvas2d-fence": "node runner/probes/canvas2d-fence.ts",
     "probe:canvas2d-gpu-path": "node runner/probes/canvas2d-gpu-path.ts",
     "probe:missing-object": "node runner/probes/missing-object.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"scenes/*.test.ts\" \"harness/*.test.ts\" \"runner/*.test.ts\" \"tools/*.test.mjs\""
+    "test": "node --test \"scenes/*.test.ts\" \"harness/*.test.ts\" \"runner/*.test.ts\" \"runner/*/*.test.ts\" \"tools/*.test.mjs\""
   },
   "dependencies": {
     "konva": "10.14.0",

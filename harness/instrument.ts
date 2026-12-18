@@ -6,7 +6,11 @@
 //   HTMLCanvasElement, so the harness can fence them (OffscreenCanvas contexts
 //   are not recorded);
 // - estimates WebGPU buffer and texture bytes from creation sizes;
-// - collects WebGPU validation errors and uncaught page errors.
+// - collects WebGPU validation errors, lost GPU and canvas contexts, and
+//   uncaught page errors;
+// - can hold back adapter animation-frame callbacks while the runner takes a
+//   screenshot (freezeCallbacks), so the screenshot shows what was drawn when
+//   the harness considered a change finished, not a later frame.
 // It deliberately does not wrap per-draw calls, so instrumentation cost does
 // not grow with the number of draw calls an adapter makes.
 
@@ -41,6 +45,8 @@ export const observed = {
   canvas2dContexts: [] as Canvas2dRecord[],
   gpuEstimatedBytes: 0,
   errors: [] as string[],
+  /** WebGL contexts lost because the page asked for it (WEBGL_lose_context); not errors. */
+  deliberateContextLosses: 0,
 };
 
 /** Resolves at the next animation frame with its rAF timestamp. */
@@ -89,11 +95,44 @@ export function callbackTime(): number {
 
 const nativeCancelAnimationFrame = window.cancelAnimationFrame.bind(window);
 
+// While frozen, adapter callbacks that come due are held back instead of run.
+// Taking a screenshot makes the browser produce frames; without this, a
+// callback the adapter scheduled could draw into the screenshot after the
+// harness had already fenced the change.
+let frozen = false;
+const heldBack = new Map<number, (timestamp: number) => void>();
+// Released callbacks run under a new native id, so cancelling them by their
+// original id has to be remembered here.
+const released = new Set<number>();
+const cancelledAfterRelease = new Set<number>();
+
+/** Holds back every adapter animation-frame callback until releaseCallbacks(). */
+export function freezeCallbacks(): void {
+  frozen = true;
+}
+
+/** Schedules the held-back callbacks for the next frame, in their original order. */
+export function releaseCallbacks(): void {
+  frozen = false;
+  const callbacks = [...heldBack.entries()];
+  heldBack.clear();
+  for (const [id, callback] of callbacks) {
+    released.add(id);
+    nativeRequestAnimationFrame(callback);
+  }
+}
+
 function installAnimationFrameTiming(): void {
   window.requestAnimationFrame = (callback: FrameRequestCallback): number => {
     // Inside a callback, the callback's own status decides; the change window only applies outside callbacks.
     const tracked = runningTracked ?? changeOpen;
-    const id = nativeRequestAnimationFrame((timestamp) => {
+    const id = nativeRequestAnimationFrame(function invoke(timestamp) {
+      released.delete(id);
+      if (cancelledAfterRelease.delete(id)) return;
+      if (frozen) {
+        heldBack.set(id, invoke);
+        return;
+      }
       pendingTracked.delete(id);
       const outer = runningTracked;
       runningTracked = tracked;
@@ -115,6 +154,8 @@ function installAnimationFrameTiming(): void {
   };
   window.cancelAnimationFrame = (id: number): void => {
     pendingTracked.delete(id);
+    heldBack.delete(id);
+    if (released.has(id)) cancelledAfterRelease.add(id);
     nativeCancelAnimationFrame(id);
   };
 }
@@ -138,6 +179,10 @@ function installWebGpuObservers(): void {
     observed.gpuDevices.push(device);
     device.addEventListener('uncapturederror', (event) => {
       observed.errors.push(`WebGPU: ${(event as GPUUncapturedErrorEvent).error.message}`);
+    });
+    // A lost device draws nothing and its fence resolves at once: fast empty frames.
+    void device.lost.then((info) => {
+      observed.errors.push(`Context lost: GPUDevice (${info.reason}: ${info.message})`);
     });
     return device;
   };
@@ -175,16 +220,61 @@ function trackDestroy(resource: GPUBuffer | GPUTexture, bytes: number): void {
   };
 }
 
+// WebGL contexts the page itself asked to lose through WEBGL_lose_context.
+// PixiJS does this with the probe context of its WebGL support check; such a
+// loss is the page's own choice, not a GPU failure.
+const deliberatelyLost = new WeakSet<WebGLRenderingContext | WebGL2RenderingContext>();
+
+function installLoseContextObserver(prototype: WebGLRenderingContext | WebGL2RenderingContext): void {
+  const getExtension = prototype.getExtension as (this: WebGLRenderingContext, name: string) => unknown;
+  prototype.getExtension = function (this: WebGLRenderingContext, name: string) {
+    const extension = getExtension.call(this, name) as WEBGL_lose_context | null;
+    if (extension && name.toLowerCase() === 'webgl_lose_context' && !wrappedLoseContext.has(extension)) {
+      wrappedLoseContext.add(extension);
+      const context = this;
+      const loseContext = extension.loseContext.bind(extension);
+      extension.loseContext = () => {
+        deliberatelyLost.add(context);
+        loseContext();
+      };
+    }
+    return extension;
+  } as typeof prototype.getExtension;
+}
+const wrappedLoseContext = new WeakSet<object>();
+
+/**
+ * Records a lost context as an error, unless the page asked for the loss
+ * itself (deliberatelyLost; counted in observed.deliberateContextLosses). The
+ * listener only observes: it does not call preventDefault, so the browser
+ * handles the loss exactly as without it.
+ */
+function watchContextLoss(canvas: HTMLCanvasElement, context: RenderingContext, event: 'webglcontextlost' | 'contextlost', what: string): void {
+  canvas.addEventListener(event, () => {
+    if (deliberatelyLost.has(context as WebGLRenderingContext)) {
+      observed.deliberateContextLosses++;
+      return;
+    }
+    observed.errors.push(`Context lost: ${what} on a ${canvas.width}×${canvas.height} canvas`);
+  });
+}
+
 function installContextObservers(): void {
+  installLoseContextObserver(WebGLRenderingContext.prototype);
+  installLoseContextObserver(WebGL2RenderingContext.prototype);
   // The options are passed through untouched, so an adapter's canvas is created exactly as without the harness.
   const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, id: string, options?: unknown) => RenderingContext | null;
   HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, id: string, options?: unknown) {
     const context = getContext.call(this, id, options);
     if (context instanceof WebGL2RenderingContext || context instanceof WebGLRenderingContext) {
-      if (!observed.webglContexts.includes(context)) observed.webglContexts.push(context);
+      if (!observed.webglContexts.includes(context)) {
+        observed.webglContexts.push(context);
+        watchContextLoss(this, context, 'webglcontextlost', 'WebGL context');
+      }
     } else if (context instanceof CanvasRenderingContext2D) {
       // Only the first call creates the context, so only its options count.
       if (!observed.canvas2dContexts.some((record) => record.context === context)) {
+        watchContextLoss(this, context, 'contextlost', '2D context');
         const requested = (options as CanvasRenderingContext2DSettings | undefined)?.willReadFrequently;
         observed.canvas2dContexts.push({ context, requestedWillReadFrequently: requested === undefined ? null : !!requested });
       }
@@ -199,7 +289,10 @@ function installErrorObservers(): void {
 }
 
 export interface MemoryReading {
-  /** Chromium JS heap in use; precise only with --enable-precise-memory-info. */
+  /**
+   * Chromium JS heap in use; precise only with --enable-precise-memory-info.
+   * The runner forces a garbage collection through the DevTools protocol right before reading it.
+   */
   jsHeapBytes: number | null;
   /** WebGPU only: bytes of buffers and base-level textures created and not destroyed. Null for other backends. */
   gpuEstimatedBytes: number | null;

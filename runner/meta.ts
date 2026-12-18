@@ -1,12 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ParticipantInfo } from '../adapters/contract.ts';
 import type { ManifestEntry } from '../scenes/types.ts';
 import type { BuildInfo } from './build.ts';
-import type { NoiseFloor } from './noise-floor.ts';
 import type { Passport } from './passport.ts';
-import { RESULTS_DIR, ROOT } from './paths.ts';
+import { ROOT } from './paths.ts';
 
 export interface RunOptionsRecord {
   variants: string[];
@@ -24,8 +23,13 @@ export interface RunMeta {
   machine: string;
   startedAt: string;
   finishedAt: string | null;
-  /** Commit of this repository, and whether the working tree had changes. */
-  source: { commit: string | null; dirty: boolean | null };
+  /** When an interrupted session was continued with --resume. */
+  resumedAt?: string[];
+  /**
+   * Commit of this repository, and the hashes of the source files that can
+   * affect measurement and of the built files (session.json lists every file).
+   */
+  source: { commit: string | null; sourceHash: string; buildHash: string };
   options: RunOptionsRecord;
   passport: Passport;
   scenes: Record<string, ManifestEntry>;
@@ -34,13 +38,12 @@ export interface RunMeta {
   protocol: string;
 }
 
-export function sourceState(): RunMeta['source'] {
+/** The checked-out commit. Uncommitted changes show in the source hash, not here. */
+export function currentCommit(): string | null {
   try {
-    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    const status = execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return { commit, dirty: status.length > 0 };
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
-    return { commit: null, dirty: null };
+    return null;
   }
 }
 
@@ -55,20 +58,4 @@ export function checkParticipantVersion(name: string, info: ParticipantInfo): vo
   if (installed.version !== info.version) {
     throw new Error(`adapters/${name}/info.json says ${info.package} ${info.version}, but ${installed.version} is installed`);
   }
-}
-
-export interface NoiseFile {
-  file: string;
-  floor: NoiseFloor;
-}
-
-/** The most recent noise-floor file for this machine, recomputed for `runs` runs. */
-export function latestNoiseFloor(machine: string, runs: number, floorFor: (data: unknown, runs: number) => NoiseFloor): NoiseFile | null {
-  const directory = join(RESULTS_DIR, machine, 'noise');
-  if (!existsSync(directory)) return null;
-  const files = readdirSync(directory).filter((file) => file.endsWith('.json')).sort();
-  const latest = files.at(-1);
-  if (!latest) return null;
-  const data = JSON.parse(readFileSync(join(directory, latest), 'utf8')) as unknown;
-  return { file: join('results', machine, 'noise', latest), floor: floorFor(data, runs) };
 }
