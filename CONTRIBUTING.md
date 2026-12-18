@@ -19,14 +19,31 @@ You are responsible for understanding, reviewing and testing your contribution. 
 
 The automated check catches common assistant names and trailers. It can miss variants or flag a real name. If that happens, ask for a policy correction. Keep your identity accurate. Routine dependency automation is welcome under its actual identity.
 
-Optional local check, after reviewing the hook and checking for an existing hooks path:
+## Local hooks
+
+Review the scripts in `.githooks/` before enabling them in a trusted clone.
+Check for an existing hooks path first. If one is configured, integrate
+the scripts there to preserve your current hooks.
 
 ```sh
 git config --get core.hooksPath
 git config --local core.hooksPath .githooks
 ```
 
-If you already use hooks, integrate the check into your existing setup. The hook checks attribution on ordinary local commits and subjects on main. CI checks the PR title and incoming commit metadata, then checks the resulting main history on push. The post-merge check can flag a mistake after publication. Review the final squash text before merging.
+- `commit-msg` checks attribution on local commits and subjects on main.
+- `pre-push` exports each distinct outgoing branch tip with `git archive`.
+  In a temporary directory it installs locked dependencies with `npm ci`,
+  runs type checking, tests and a production build, then removes the
+  temporary files. A failure stops the push. Uncommitted changes and local
+  build outputs stay separate. Tags and branch deletions are skipped.
+
+The hooks use Git, a POSIX shell, tar and the project's Node/npm toolchain.
+An empty npm cache may require network access. Only push trusted code from
+a clone with hooks enabled. The temporary folder isolates files but the
+commands still run with your account permissions.
+
+GitHub Actions independently checks PR titles, incoming commit metadata,
+types, tests and builds. Review the final squash text before merging.
 
 ## Verification
 

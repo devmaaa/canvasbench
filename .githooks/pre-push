@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+
+# A branch being pushed may differ from HEAD. A dirty checkout must neither
+# hide failures in that commit nor contribute files to the build.
+check_snapshot() (
+  set -eu
+  echo "CanvasBench: checking $1 ($2)" >&2
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/canvasbench-push.XXXXXXXX")
+  scratch=$(cd "$scratch" && pwd -P)
+  trap 'rm -rf -- "$scratch"' EXIT
+  trap 'exit 1' HUP INT TERM
+  git archive --format=tar --output="$scratch/source.tar" "$2"
+  mkdir "$scratch/source"
+  tar -xf "$scratch/source.tar" -C "$scratch/source"
+  # Prevent tools in the snapshot from using the caller's Git index.
+  local_vars=$(git rev-parse --local-env-vars)
+  for name in $local_vars; do unset "$name"; done
+  cd "$scratch/source"
+  npm ci --prefer-offline --no-audit --no-fund
+  npm run typecheck
+  npm test
+  npm run build
+)
+
+checked=" "
+while read -r local_ref local_oid remote_ref remote_oid; do
+  case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+  [ "$local_ref" != "(delete)" ] || continue
+  case "$checked" in *" $local_oid "*) continue ;; esac
+  check_snapshot "$remote_ref" "$local_oid" </dev/null
+  checked="$checked$local_oid "
+done
