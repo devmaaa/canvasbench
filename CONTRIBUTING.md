@@ -1,6 +1,6 @@
 # Contributing to CanvasBench
 
-CanvasBench is an experimental benchmark. We welcome corrections, reproducible failures and adapters maintained by library authors. If you work on a participant or have another relevant interest, tell us in the PR. The maintainer develops Ktav. The same requirements apply to every participant.
+CanvasBench is an experimental benchmark harness for 2D rendering on the web. It measures any renderer that implements the adapter contract. We welcome corrections, reproducible failures and adapters maintained by a renderer's own authors. If you work on a participant or have another relevant interest, tell us in the PR. The maintainer develops Ktav. The same requirements apply to every participant.
 
 ## Submitting a change
 

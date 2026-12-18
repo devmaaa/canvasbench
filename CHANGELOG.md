@@ -43,5 +43,8 @@ CanvasBench is experimental. Cite the exact Git revision for each result.
 
 ### Project
 
+- Rewrote the README around the purpose of the tool: measuring any 2D
+  renderer through an adapter. The included adapters are the reference row
+  and worked examples. No measurement rule changed.
 - Added contribution checks, a documented review process and templates for
   reporting results and proposing methodology changes.
