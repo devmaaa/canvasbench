@@ -18,7 +18,7 @@
     "probe:canvas2d-gpu-path": "node runner/probes/canvas2d-gpu-path.ts",
     "probe:missing-object": "node runner/probes/missing-object.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"scenes/*.test.ts\" \"harness/*.test.ts\" \"runner/*.test.ts\""
+    "test": "node --test \"scenes/*.test.ts\" \"harness/*.test.ts\" \"runner/*.test.ts\" \"tools/*.test.mjs\""
   },
   "dependencies": {
     "konva": "10.13.0",
