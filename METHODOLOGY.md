@@ -4,17 +4,23 @@ This document states what each number includes, what it excludes, and what it
 cannot observe. It describes what the code does. If the two ever disagree, the
 code is right and this document has a bug.
 
+CanvasBench measures any 2D renderer that implements the adapter contract
+(`adapters/contract.ts`). A **participant** is a renderer together with its
+adapter, and the rules below are the same for every participant. Where this
+document names Canvas 2D, PixiJS or Konva, it reports what was observed with
+the adapters included in this repository, as evidence for a rule.
+
 ## Principles
 
 - **Same work.** Every participant draws the same scene bytes at the same
   viewport, device pixel ratio and camera. A pixel check against a plain
   Canvas 2D reference shows that each participant really drew the scene.
-- **Production code.** Every library is the minified production build of an
+- **Production code.** Every renderer is the minified production build of an
   exactly pinned version, loaded from a static server. Each adapter is a
-  separate chunk, and a page loads only the library it measures; the runner
+  separate chunk, and a page loads only the renderer it measures; the runner
   checks this for every sample.
-- **Library defaults.** Adapters use library defaults, plus only what the
-  library's own documentation recommends for performance. Every deviation is
+- **Renderer defaults.** Adapters use the renderer's defaults, plus only what
+  its own documentation recommends for performance. Every deviation is
   listed with a reason in `adapters/<name>/info.json`.
 - **Raw data kept.** Every per-frame value of every sample is written to disk.
   Summaries are rebuilt from those files only.
