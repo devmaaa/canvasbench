@@ -3,7 +3,6 @@
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { DEVICE_SCALE_FACTOR, VIEWPORT } from '../harness/constants.ts';
 
-
 export const CHROME_ARGS = [
   // WebGPU is on by default on macOS and Windows; Linux still needs this flag.
   '--enable-unsafe-webgpu',
@@ -15,14 +14,17 @@ export const CHROME_ARGS = [
   '--disable-backgrounding-occluded-windows',
 ];
 
-export async function launchChrome(headed: boolean): Promise<Browser> {
-  return chromium.launch({ channel: 'chrome', headless: !headed, args: CHROME_ARGS });
+/** `extraArgs` is for probes only (for example a software-canvas comparison); measurements use CHROME_ARGS alone. */
+export async function launchChrome(headed: boolean, extraArgs: string[] = []): Promise<Browser> {
+  return chromium.launch({ channel: 'chrome', headless: !headed, args: [...CHROME_ARGS, ...extraArgs] });
 }
 
 export interface BenchPage {
   context: BrowserContext;
   page: Page;
   pageErrors: string[];
+  /** Console warnings and errors. Chrome reports canvas readback advice there. */
+  consoleMessages: string[];
 }
 
 /** A fresh context (no shared cache, storage or GPU objects) with one page on the harness. */
@@ -33,9 +35,13 @@ export async function openBenchPage(browser: Browser, baseUrl: string): Promise<
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   page.on('crash', () => pageErrors.push('Renderer process crashed'));
+  const consoleMessages: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'warning' || message.type() === 'error') consoleMessages.push(`${message.type()}: ${message.text()}`);
+  });
   await page.goto(`${baseUrl}/`);
   await page.waitForFunction(() => typeof globalThis.bench === 'object');
-  return { context, page, pageErrors };
+  return { context, page, pageErrors, consoleMessages };
 }
 
 export async function collectGarbage(page: Page): Promise<void> {

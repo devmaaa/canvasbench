@@ -1,6 +1,6 @@
 {
   "passport": {
-    "collectedAt": "2026-12-18T10:17:22.820Z",
+    "collectedAt": "2026-12-18T10:59:29.552Z",
     "cpu": {
       "model": "Apple M4 Pro",
       "cores": 12,
@@ -8,7 +8,7 @@
     },
     "memory": {
       "totalBytes": 25769803776,
-      "freeBytes": 665206784
+      "freeBytes": 85147648
     },
     "os": {
       "platform": "darwin",
@@ -87,16 +87,17 @@
       "detail": "Now drawing from 'Battery Power'; powermode            0"
     },
     "loadAverage": [
-      4.6767578125,
-      5.33544921875,
-      8.34912109375
+      36.92578125,
+      13.06005859375,
+      9.5830078125
     ]
   },
   "records": [
     {
       "scene": "rects",
+      "view": "initial",
       "variant": "canvas2d:canvas2d",
-      "file": "rects-canvas2d-canvas2d.png",
+      "file": "rects-initial-canvas2d-canvas2d.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -119,8 +120,9 @@
     },
     {
       "scene": "rects",
+      "view": "initial",
       "variant": "pixi:webgpu",
-      "file": "rects-pixi-webgpu.png",
+      "file": "rects-initial-pixi-webgpu.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -143,8 +145,9 @@
     },
     {
       "scene": "rects",
+      "view": "initial",
       "variant": "pixi:webgl",
-      "file": "rects-pixi-webgl.png",
+      "file": "rects-initial-pixi-webgl.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -167,8 +170,9 @@
     },
     {
       "scene": "rects",
+      "view": "initial",
       "variant": "konva:canvas2d",
-      "file": "rects-konva-canvas2d.png",
+      "file": "rects-initial-konva-canvas2d.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -190,9 +194,110 @@
       }
     },
     {
-      "scene": "mixed",
+      "scene": "rects",
+      "view": "zoomed",
       "variant": "canvas2d:canvas2d",
-      "file": "mixed-canvas2d-canvas2d.png",
+      "file": "rects-zoomed-canvas2d-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2839484,
+        "candidateInkPixels": 2839484
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "rects",
+      "view": "zoomed",
+      "variant": "pixi:webgpu",
+      "file": "rects-zoomed-pixi-webgpu.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.14403645833333334,
+        "pixelsOver16": 0.003202739197530864,
+        "pixelsOver64": 0.00024672067901234567,
+        "maxBlockDiff": 1.734375,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 0.998273629997563,
+        "referenceInkPixels": 2839484,
+        "candidateInkPixels": 2834582
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "rects",
+      "view": "zoomed",
+      "variant": "pixi:webgl",
+      "file": "rects-zoomed-pixi-webgl.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.18497067901234568,
+        "pixelsOver16": 0.004295138888888889,
+        "pixelsOver64": 0.00007426697530864198,
+        "maxBlockDiff": 1.7734375,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 0.9985648800979333,
+        "referenceInkPixels": 2839484,
+        "candidateInkPixels": 2835409
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "rects",
+      "view": "zoomed",
+      "variant": "konva:canvas2d",
+      "file": "rects-zoomed-konva-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.016603202160493827,
+        "pixelsOver16": 0.0000021219135802469136,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0.18359375,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2839484,
+        "candidateInkPixels": 2839484
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "mixed",
+      "view": "initial",
+      "variant": "canvas2d:canvas2d",
+      "file": "mixed-initial-canvas2d-canvas2d.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -215,8 +320,9 @@
     },
     {
       "scene": "mixed",
+      "view": "initial",
       "variant": "pixi:webgpu",
-      "file": "mixed-pixi-webgpu.png",
+      "file": "mixed-initial-pixi-webgpu.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -239,8 +345,9 @@
     },
     {
       "scene": "mixed",
+      "view": "initial",
       "variant": "pixi:webgl",
-      "file": "mixed-pixi-webgl.png",
+      "file": "mixed-initial-pixi-webgl.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -263,8 +370,9 @@
     },
     {
       "scene": "mixed",
+      "view": "initial",
       "variant": "konva:canvas2d",
-      "file": "mixed-konva-canvas2d.png",
+      "file": "mixed-initial-konva-canvas2d.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -286,9 +394,110 @@
       }
     },
     {
-      "scene": "paths",
+      "scene": "mixed",
+      "view": "zoomed",
       "variant": "canvas2d:canvas2d",
-      "file": "paths-canvas2d-canvas2d.png",
+      "file": "mixed-zoomed-canvas2d-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2341821,
+        "candidateInkPixels": 2341821
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "mixed",
+      "view": "zoomed",
+      "variant": "pixi:webgpu",
+      "file": "mixed-zoomed-pixi-webgpu.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.5576564429012346,
+        "pixelsOver16": 0.007748070987654321,
+        "pixelsOver64": 0.0025486111111111113,
+        "maxBlockDiff": 11.53125,
+        "blocksOver8": 0.010914454277286136,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 0.997861920274863,
+        "referenceInkPixels": 2341821,
+        "candidateInkPixels": 2336814
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "mixed",
+      "view": "zoomed",
+      "variant": "pixi:webgl",
+      "file": "mixed-zoomed-pixi-webgl.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.6374239969135802,
+        "pixelsOver16": 0.01008641975308642,
+        "pixelsOver64": 0.0020675154320987654,
+        "maxBlockDiff": 11.35546875,
+        "blocksOver8": 0.010521140609636185,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 0.9981868810639242,
+        "referenceInkPixels": 2341821,
+        "candidateInkPixels": 2337575
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "mixed",
+      "view": "zoomed",
+      "variant": "konva:canvas2d",
+      "file": "mixed-zoomed-konva-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.01658468364197531,
+        "pixelsOver16": 0.000018325617283950617,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0.21875,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1.0000042701811966,
+        "referenceInkPixels": 2341821,
+        "candidateInkPixels": 2341831
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "paths",
+      "view": "initial",
+      "variant": "canvas2d:canvas2d",
+      "file": "paths-initial-canvas2d-canvas2d.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -311,8 +520,9 @@
     },
     {
       "scene": "paths",
+      "view": "initial",
       "variant": "pixi:webgpu",
-      "file": "paths-pixi-webgpu.png",
+      "file": "paths-initial-pixi-webgpu.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -335,8 +545,9 @@
     },
     {
       "scene": "paths",
+      "view": "initial",
       "variant": "pixi:webgl",
-      "file": "paths-pixi-webgl.png",
+      "file": "paths-initial-pixi-webgl.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -359,8 +570,9 @@
     },
     {
       "scene": "paths",
+      "view": "initial",
       "variant": "konva:canvas2d",
-      "file": "paths-konva-canvas2d.png",
+      "file": "paths-initial-konva-canvas2d.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -382,9 +594,114 @@
       }
     },
     {
-      "scene": "stress",
+      "scene": "paths",
+      "view": "zoomed",
       "variant": "canvas2d:canvas2d",
-      "file": "stress-canvas2d-canvas2d.png",
+      "file": "paths-zoomed-canvas2d-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 3139901,
+        "candidateInkPixels": 3139901
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "paths",
+      "view": "zoomed",
+      "variant": "pixi:webgpu",
+      "file": "paths-zoomed-pixi-webgpu.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.25266859567901234,
+        "pixelsOver16": 0.004484953703703704,
+        "pixelsOver64": 0.0015358796296296297,
+        "maxBlockDiff": 19.05078125,
+        "blocksOver8": 0.002310717797443461,
+        "blocksOver16": 0.0002458210422812193,
+        "blocksOver32": 0,
+        "inkRatio": 0.9990037902468899,
+        "referenceInkPixels": 3139901,
+        "candidateInkPixels": 3136773
+      },
+      "qualification": {
+        "passed": false,
+        "failures": [
+          "zoomed view: a block differs by 19.1 (limit 16); 0.025 % of blocks differ by more than 16"
+        ]
+      }
+    },
+    {
+      "scene": "paths",
+      "view": "zoomed",
+      "variant": "pixi:webgl",
+      "file": "paths-zoomed-pixi-webgl.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.3716882716049383,
+        "pixelsOver16": 0.007893325617283951,
+        "pixelsOver64": 0.0013657407407407407,
+        "maxBlockDiff": 19.08203125,
+        "blocksOver8": 0.0022123893805309734,
+        "blocksOver16": 0.0002458210422812193,
+        "blocksOver32": 0,
+        "inkRatio": 0.9990426449751123,
+        "referenceInkPixels": 3139901,
+        "candidateInkPixels": 3136895
+      },
+      "qualification": {
+        "passed": false,
+        "failures": [
+          "zoomed view: a block differs by 19.1 (limit 16); 0.025 % of blocks differ by more than 16"
+        ]
+      }
+    },
+    {
+      "scene": "paths",
+      "view": "zoomed",
+      "variant": "konva:canvas2d",
+      "file": "paths-zoomed-konva-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.00601466049382716,
+        "pixelsOver16": 0.000019675925925925925,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 2.1875,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1.0000003184813788,
+        "referenceInkPixels": 3139901,
+        "candidateInkPixels": 3139902
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "stress",
+      "view": "initial",
+      "variant": "canvas2d:canvas2d",
+      "file": "stress-initial-canvas2d-canvas2d.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -407,8 +724,9 @@
     },
     {
       "scene": "stress",
+      "view": "initial",
       "variant": "pixi:webgpu",
-      "file": "stress-pixi-webgpu.png",
+      "file": "stress-initial-pixi-webgpu.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -431,8 +749,9 @@
     },
     {
       "scene": "stress",
+      "view": "initial",
       "variant": "pixi:webgl",
-      "file": "stress-pixi-webgl.png",
+      "file": "stress-initial-pixi-webgl.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -455,8 +774,9 @@
     },
     {
       "scene": "stress",
+      "view": "initial",
       "variant": "konva:canvas2d",
-      "file": "stress-konva-canvas2d.png",
+      "file": "stress-initial-konva-canvas2d.png",
       "errors": [],
       "diff": {
         "width": 2880,
@@ -471,6 +791,106 @@
         "inkRatio": 1,
         "referenceInkPixels": 3152000,
         "candidateInkPixels": 3152000
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "stress",
+      "view": "zoomed",
+      "variant": "canvas2d:canvas2d",
+      "file": "stress-zoomed-canvas2d-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0,
+        "pixelsOver16": 0,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2865881,
+        "candidateInkPixels": 2865881
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "stress",
+      "view": "zoomed",
+      "variant": "pixi:webgpu",
+      "file": "stress-zoomed-pixi-webgpu.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.2868703703703704,
+        "pixelsOver16": 0.006806134259259259,
+        "pixelsOver64": 0.00003973765432098765,
+        "maxBlockDiff": 1.4375,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 0.9990655578511459,
+        "referenceInkPixels": 2865881,
+        "candidateInkPixels": 2863203
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "stress",
+      "view": "zoomed",
+      "variant": "pixi:webgl",
+      "file": "stress-zoomed-pixi-webgl.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.6882754629629629,
+        "pixelsOver16": 0.016084104938271605,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 2.48046875,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 0.9989322655057904,
+        "referenceInkPixels": 2865881,
+        "candidateInkPixels": 2862821
+      },
+      "qualification": {
+        "passed": true,
+        "failures": []
+      }
+    },
+    {
+      "scene": "stress",
+      "view": "zoomed",
+      "variant": "konva:canvas2d",
+      "file": "stress-zoomed-konva-canvas2d.png",
+      "errors": [],
+      "diff": {
+        "width": 2880,
+        "height": 1800,
+        "meanPixelDiff": 0.049310570987654324,
+        "pixelsOver16": 0.00007060185185185186,
+        "pixelsOver64": 0,
+        "maxBlockDiff": 0.21484375,
+        "blocksOver8": 0,
+        "blocksOver16": 0,
+        "blocksOver32": 0,
+        "inkRatio": 1,
+        "referenceInkPixels": 2865881,
+        "candidateInkPixels": 2865881
       },
       "qualification": {
         "passed": true,

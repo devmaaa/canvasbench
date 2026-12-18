@@ -8,13 +8,15 @@ import type { Camera, Scene } from '../scenes/types.ts';
 export type Backend = 'canvas2d' | 'webgpu' | 'webgl';
 
 /**
- * The "GPU work is complete" signal the harness uses for this adapter.
+ * The "all work for this frame has finished" signal the harness uses for this adapter.
  * - webgpu-submitted-work-done: GPUQueue.onSubmittedWorkDone() on every device the page created.
  * - webgl2-fence-sync: a WebGL2 fenceSync on every WebGL2 context the page created, polled until signalled.
- * - none: no sound completion signal exists; GPU-complete times are reported as unavailable.
+ * - canvas2d-readback: a synchronous 1×1 getImageData on every visible 2D canvas the page created
+ *   (see harness/fence.ts for which canvases count). It returns only after the canvas was rasterised.
+ * - none: no sound completion signal exists (for example DOM or SVG); completed times are reported as unavailable.
  * The harness, not the adapter, performs the fence, so every adapter of one kind is fenced identically.
  */
-export type FenceKind = 'webgpu-submitted-work-done' | 'webgl2-fence-sync' | 'none';
+export type FenceKind = 'webgpu-submitted-work-done' | 'webgl2-fence-sync' | 'canvas2d-readback' | 'none';
 
 export interface AdapterOptions {
   backend: Backend;
@@ -43,7 +45,7 @@ export interface Adapter {
    * Shows the scene through `camera`: world point (camera.x, camera.y) at the
    * top-left of the viewport, camera.zoom CSS pixels per world pixel. The adapter
    * may draw synchronously or in a requestAnimationFrame callback; both count as
-   * frame CPU time.
+   * frame main-thread time.
    */
   setCamera(camera: Camera): void;
 
@@ -67,9 +69,26 @@ export interface AdapterModule {
   create(options: AdapterOptions): Promise<Adapter>;
 }
 
+/**
+ * What kind of product the participant is:
+ * - renderer: draws what it is told; the application keeps the scene.
+ * - scene-library: keeps a retained scene graph of objects with properties and events.
+ * - editor: adds a document model with editing operations such as selection, transforms and undo.
+ */
+export type Tier = 'renderer' | 'scene-library' | 'editor';
+
+/** Features the participant offers as a product, whether or not this benchmark measures them yet. */
+export type Capability = 'paths' | 'text' | 'shadows' | 'images' | 'hit-testing' | 'undo';
+
+export const allCapabilities: readonly Capability[] = ['paths', 'text', 'shadows', 'images', 'hit-testing', 'undo'];
+
 /** Contents of adapters/<name>/info.json. */
 export interface ParticipantInfo {
   name: string;
+  tier: Tier;
+  /** Why this tier, in one line. */
+  tierReason: string;
+  capabilities: Capability[];
   /** npm package that is measured, or null for the raw-API baseline. */
   package: string | null;
   version: string | null;

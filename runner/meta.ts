@@ -16,6 +16,7 @@ export interface RunOptionsRecord {
   dragDurationMs: number;
   editSamples: number;
   operations: string[];
+  completedFrames: number;
 }
 
 export interface RunMeta {

@@ -3,15 +3,26 @@
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FenceKind } from '../adapters/contract.ts';
+import { allCapabilities, type FenceKind } from '../adapters/contract.ts';
 import { REFERENCE_VARIANT } from '../adapters/registry.ts';
 import { acrossRuns, type AcrossRuns } from '../harness/stats.ts';
-import { metrics, type MetricDefinition } from './metrics.ts';
+import { metricByKey, metrics, type MetricDefinition } from './metrics.ts';
 import { compareRows, type Comparison, type NoiseFloor } from './noise-floor.ts';
 import { qualifySample, type Qualification } from './qualify.ts';
 import type { PixelRecord } from './screenshots.ts';
 import type { SampleRecord } from './sample.ts';
 import type { RunMeta } from './meta.ts';
+
+/** Shown instead of a verdict: both values and their difference, with the reason no verdict is given. */
+export interface ValuesOnly {
+  verdict: 'indicative' | 'values only';
+  candidate: number;
+  reference: number;
+  difference: number;
+  reason: string;
+}
+
+export type RowComparison = Comparison | ValuesOnly | { verdict: 'not comparable'; reason: string };
 
 export interface RowSummary {
   scene: string;
@@ -22,10 +33,15 @@ export interface RowSummary {
   /** A row counts when every sample qualified and the pixel check passed. */
   qualified: boolean;
   failures: string[];
-  pixel: PixelRecord | null;
+  /** One record per pixel-check view. */
+  pixels: PixelRecord[];
+  /** Highest 1-minute load average seen before or after any sample of this row. */
+  maxLoadAverage: number | null;
+  /** Samples of this row that ran on battery power or in low-power mode. */
+  lowPowerSamples: number;
   values: Record<string, AcrossRuns>;
   /** Against the reference row of the same scene; absent when not comparable. */
-  comparisons: Record<string, Comparison | { verdict: 'not comparable'; reason: string }>;
+  comparisons: Record<string, RowComparison>;
 }
 
 export interface Summary {
@@ -33,7 +49,14 @@ export interface Summary {
   directory: string;
   noiseFloor: NoiseFloor | null;
   noiseFile: string | null;
+  /** Samples of the whole set that ran on battery power or in low-power mode, out of `samples`. */
+  power: { lowPowerSamples: number; samples: number };
   rows: RowSummary[];
+}
+
+function ranOnLowPower(sample: SampleRecord): boolean {
+  // Samples written before the power state was recorded per sample have no field.
+  return !!sample.power && (sample.power.source === 'battery' || sample.power.lowPowerMode === true);
 }
 
 function readSamples(directory: string): SampleRecord[] {
@@ -50,16 +73,20 @@ function readPixels(directory: string): PixelRecord[] {
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as PixelRecord[]) : [];
 }
 
-function compare(metric: MetricDefinition, row: RowSummary, reference: RowSummary | undefined, floor: NoiseFloor | null): RowSummary['comparisons'][string] | null {
-  if (!reference || reference === row || metric.unit !== 'ms') return null;
+function compare(metric: MetricDefinition, row: RowSummary, reference: RowSummary | undefined, floor: NoiseFloor | null): RowComparison | null {
+  if (!reference || reference === row || metric.unit === 'bytes') return null;
   const candidateValue = row.values[metric.key];
   const referenceValue = reference.values[metric.key];
   if (!candidateValue || !referenceValue) return null;
   if (!row.qualified || !reference.qualified) {
     return { verdict: 'not comparable', reason: 'a row did not qualify' };
   }
+  const values = { candidate: candidateValue.median, reference: referenceValue.median, difference: candidateValue.median - referenceValue.median };
+  if (metric.unit === '%') {
+    return { verdict: 'values only', ...values, reason: 'the noise floor is defined for times, not frame counts' };
+  }
   if (metric.fenceDependent && row.fenceKind !== reference.fenceKind) {
-    return { verdict: 'not comparable', reason: `fence kinds differ (${row.fenceKind} vs ${reference.fenceKind})` };
+    return { verdict: 'indicative', ...values, reason: `completion signals differ: ${row.fenceKind} vs ${reference.fenceKind}` };
   }
   if (!floor) {
     return { verdict: 'not comparable', reason: 'no noise floor measured on this machine' };
@@ -77,11 +104,12 @@ export function buildSummary(directory: string, meta: RunMeta, floor: NoiseFloor
       const expectedNodes = meta.scenes[scene]?.nodes ?? -1;
       const qualifications: Qualification[] = group.map((sample) => qualifySample(sample, expectedNodes));
       const qualifiedGroup = group.filter((_, index) => qualifications[index].passed);
-      const pixel = pixels.find((record) => record.scene === scene && record.variant === variant) ?? null;
+      const rowPixels = pixels.filter((record) => record.scene === scene && record.variant === variant);
       const failures = [...new Set(qualifications.flatMap((qualification) => qualification.failures))];
       if (group.length === 0) failures.push('No samples');
-      if (!pixel) failures.push('No pixel check');
-      else failures.push(...pixel.qualification.failures.map((failure) => `Pixel check: ${failure}`));
+      if (rowPixels.length === 0) failures.push('No pixel check');
+      for (const record of rowPixels) failures.push(...record.qualification.failures.map((failure) => `Pixel check: ${failure}`));
+      const loads = group.flatMap((sample) => [sample.loadAverage.before[0], sample.loadAverage.after[0]]).filter((value) => typeof value === 'number');
       const values: Record<string, AcrossRuns> = {};
       for (const metric of metrics) {
         const numbers = qualifiedGroup
@@ -95,9 +123,11 @@ export function buildSummary(directory: string, meta: RunMeta, floor: NoiseFloor
         fenceKind: group.find((sample) => sample.info)?.info?.fenceKind ?? 'unknown',
         samples: group.length,
         qualifiedSamples: qualifiedGroup.length,
-        qualified: group.length > 0 && qualifiedGroup.length === group.length && !!pixel?.qualification.passed,
+        qualified: group.length > 0 && qualifiedGroup.length === group.length && rowPixels.length > 0 && rowPixels.every((record) => record.qualification.passed),
         failures,
-        pixel,
+        pixels: rowPixels,
+        maxLoadAverage: loads.length ? Math.max(...loads) : null,
+        lowPowerSamples: group.filter(ranOnLowPower).length,
         values,
         comparisons: {},
       });
@@ -110,11 +140,26 @@ export function buildSummary(directory: string, meta: RunMeta, floor: NoiseFloor
       if (comparison) row.comparisons[metric.key] = comparison;
     }
   }
-  return { generatedAt: new Date().toISOString(), directory, noiseFloor: floor, noiseFile, rows };
+  return {
+    generatedAt: new Date().toISOString(),
+    directory,
+    noiseFloor: floor,
+    noiseFile,
+    power: { lowPowerSamples: samples.filter(ranOnLowPower).length, samples: samples.length },
+    rows,
+  };
 }
 
 const FENCE_NOTE =
-  'GPU-complete and presented-proxy columns wait on each row\'s own fence (Fence column). Rows with different fence kinds measure different things in those columns; the comparison table below refuses to compare them.';
+  'Complete and presented-proxy columns wait on each row\'s own completion signal (Fence column). Rows with different fence kinds measure different things there; comparisons across fence kinds are indicative only.';
+
+const MAIN_THREAD_NOTE =
+  'Main-thread time excludes GPU execution and, for Canvas 2D, rasterisation; see the completed-frame table.';
+
+const COMPLETED_NOTE =
+  'Completed time runs from the mutation (or the load or edit call) to the end of the fence that follows the adapter\'s frame: latency until the work was finished, not until pixels were on the display. ' +
+  'Each signal has its own cost, shown as the idle fence cost (a fence with nothing new to wait for). canvas2d-readback is a synchronous GPU-to-CPU copy of one pixel; ' +
+  'webgpu-submitted-work-done and webgl2-fence-sync are asynchronous notifications with their own delivery delay. The motion columns come from a separate block of fenced frames, not from the free-running frames above.';
 
 function formatNumber(value: number, unit: MetricDefinition['unit']): string {
   if (unit === 'bytes') return `${(value / 2 ** 20).toFixed(1)} MiB`;
@@ -125,10 +170,10 @@ function formatNumber(value: number, unit: MetricDefinition['unit']): string {
 }
 
 function cell(row: RowSummary, key: string): string {
-  const metric = metrics.find((candidate) => candidate.key === key)!;
+  const metric = metricByKey(key);
   const value = row.values[key];
   if (!value) {
-    if (metric.key === 'load.gpuComplete' && row.fenceKind === 'none') return 'unavailable';
+    if (metric.fenceDependent && row.fenceKind === 'none') return 'unavailable';
     return '—';
   }
   const spread = metric.unit === 'bytes' ? '' : ` ± ${formatNumber(value.mad, metric.unit)}`;
@@ -140,8 +185,16 @@ function verdictCell(row: RowSummary, key: string): string {
   if (!comparison) return '';
   if (comparison.verdict === 'not comparable') return `not comparable: ${comparison.reason}`;
   if (comparison.verdict === 'not distinguishable') return `not distinguishable (|Δ| ≤ ${comparison.thresholdMs.toFixed(2)} ms)`;
-  const sign = comparison.differenceMs > 0 ? '+' : '';
-  return `${comparison.verdict} by ${sign}${comparison.differenceMs.toFixed(2)} ms (threshold ${comparison.thresholdMs.toFixed(2)})`;
+  const sign = (value: number) => (value > 0 ? '+' : '');
+  if ('candidate' in comparison) {
+    const { candidate, reference, difference } = comparison;
+    if (comparison.verdict === 'values only') {
+      return `${candidate.toFixed(1)} % vs ${reference.toFixed(1)} % (Δ ${sign(difference)}${difference.toFixed(1)} points)`;
+    }
+    const unit = metricByKey(key).unit;
+    return `${formatNumber(candidate, unit)} vs ${formatNumber(reference, unit)} ms (Δ ${sign(difference)}${difference.toFixed(2)}), indicative`;
+  }
+  return `${comparison.verdict} by ${sign(comparison.differenceMs)}${comparison.differenceMs.toFixed(2)} ms (threshold ${comparison.thresholdMs.toFixed(2)})`;
 }
 
 function table(headers: string[], lines: string[][]): string {
@@ -154,14 +207,17 @@ function table(headers: string[], lines: string[][]): string {
 }
 
 function metricTable(rows: RowSummary[], keys: string[]): string {
-  const headers = ['Participant', 'Fence', ...keys.map((key) => metrics.find((metric) => metric.key === key)!.label)];
+  const headers = ['Participant', 'Fence', ...keys.map((key) => metricByKey(key).label)];
   return table(headers, rows.map((row) => [row.variant + (row.qualified ? '' : ' (failed)'), row.fenceKind, ...keys.map((key) => cell(row, key))]));
 }
 
-function comparisonTable(rows: RowSummary[], keys: string[]): string {
+/** With `fences`, a column names the two completion signals each row is compared across. */
+function comparisonTable(rows: RowSummary[], keys: string[], fences = false): string {
+  const reference = rows.find((row) => row.variant === REFERENCE_VARIANT);
   const others = rows.filter((row) => row.variant !== REFERENCE_VARIANT);
-  const headers = ['Participant', ...keys.map((key) => metrics.find((metric) => metric.key === key)!.label)];
-  return table(headers, others.map((row) => [row.variant, ...keys.map((key) => verdictCell(row, key) || '—')]));
+  const fenceCell = (row: RowSummary) => (row.fenceKind === reference?.fenceKind ? `same (${row.fenceKind})` : `${row.fenceKind} vs ${reference?.fenceKind ?? 'unknown'}`);
+  const headers = ['Participant', ...(fences ? ['Fences'] : []), ...keys.map((key) => metricByKey(key).label)];
+  return table(headers, others.map((row) => [row.variant, ...(fences ? [fenceCell(row)] : []), ...keys.map((key) => verdictCell(row, key) || '—')]));
 }
 
 export function renderMarkdown(summary: Summary, meta: RunMeta): string {
@@ -169,6 +225,14 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
   const passport = meta.passport;
   lines.push(`# Results: ${meta.machine} — ${meta.label}`);
   lines.push('');
+  const passportLowPower = passport.power.source === 'battery' || passport.power.lowPowerMode === true;
+  if (summary.power.lowPowerSamples > 0 || passportLowPower) {
+    lines.push(
+      `> **Warning: not on mains power at full performance.** ${summary.power.lowPowerSamples} of ${summary.power.samples} samples ran on battery power or in low-power mode` +
+        `${passportLowPower ? ', and so did the passport check' : ''}. Clock speeds and GPU frequency may differ from a mains-power run; do not compare these numbers with one.`,
+    );
+    lines.push('');
+  }
   lines.push(`Generated ${summary.generatedAt} from the raw samples in this folder. Medians across runs ± median absolute deviation; per-frame values are first summarised as percentiles inside each run. See METHODOLOGY.md for what each metric includes.`);
   lines.push('');
   lines.push('## Machine');
@@ -187,7 +251,7 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
         ['Refresh interval', `${passport.page.refreshMs.toFixed(2)} ms`],
         ['Power', `${passport.power.source}, low power mode ${passport.power.lowPowerMode} (${passport.power.detail})`],
         ['Cross-origin isolated', String(passport.page.crossOriginIsolated)],
-        ['Runs', `${meta.options.runs} per row, motion ${meta.options.durationMs} ms, drag ${meta.options.dragDurationMs} ms, ${meta.options.editSamples} edits`],
+        ['Runs', `${meta.options.runs} per row, motion ${meta.options.durationMs} ms, drag ${meta.options.dragDurationMs} ms, ${meta.options.completedFrames ?? 0} fenced frames per operation, ${meta.options.editSamples} edits`],
       ],
     ),
   );
@@ -201,6 +265,24 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
   } else {
     lines.push('No noise-floor measurement was found for this machine. Run `npm run noise`, then `npm run summarize -- <this folder>`. Without it, no comparison verdicts are given.');
   }
+  lines.push('');
+  lines.push('## Participants');
+  lines.push('');
+  lines.push(
+    table(
+      ['Participant', 'Version', 'Tier', 'Offers', 'Does not offer', 'Fence'],
+      Object.entries(meta.participants).map(([name, info]) => [
+        name,
+        info.version ?? 'n/a',
+        info.tier ?? 'not recorded',
+        info.capabilities?.join(', ') ?? 'not recorded',
+        info.capabilities ? allCapabilities.filter((capability) => !info.capabilities.includes(capability)).join(', ') || 'none' : 'not recorded',
+        [...new Set(summary.rows.filter((row) => row.variant.split(':')[0] === name).map((row) => row.fenceKind))].join(', '),
+      ]),
+    ),
+  );
+  lines.push('');
+  lines.push('"Offers" lists what the participant provides as a product, whether or not this benchmark measures it yet.');
   lines.push('');
   lines.push('## Bundle sizes');
   lines.push('');
@@ -225,17 +307,22 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
     lines.push('');
     lines.push('### Qualification');
     lines.push('');
+    const pixelCell = (row: RowSummary, format: (diff: NonNullable<PixelRecord['diff']>) => string) =>
+      (['initial', 'zoomed'] as const).map((view) => {
+        const diff = row.pixels.find((record) => record.view === view)?.diff;
+        return diff ? format(diff) : '—';
+      }).join(' / ');
     lines.push(
       table(
-        ['Participant', 'Status', 'Samples', 'Largest block diff', 'Blocks > 16', 'Ink ratio', 'Mean pixel diff', 'Reasons'],
+        ['Participant', 'Status', 'Samples', 'Highest 1-min load', 'Largest block diff (initial / zoomed)', 'Ink ratio (initial / zoomed)', 'Mean pixel diff (initial / zoomed)', 'Reasons'],
         rows.map((row) => [
           row.variant,
           row.qualified ? 'qualified' : 'FAILED',
           `${row.qualifiedSamples}/${row.samples}`,
-          row.pixel?.diff ? row.pixel.diff.maxBlockDiff.toFixed(1) : '—',
-          row.pixel?.diff ? `${(row.pixel.diff.blocksOver16 * 100).toFixed(3)} %` : '—',
-          row.pixel?.diff ? row.pixel.diff.inkRatio.toFixed(4) : '—',
-          row.pixel?.diff ? row.pixel.diff.meanPixelDiff.toFixed(2) : '—',
+          row.maxLoadAverage === null ? '—' : row.maxLoadAverage.toFixed(2),
+          pixelCell(row, (diff) => diff.maxBlockDiff.toFixed(1)),
+          pixelCell(row, (diff) => diff.inkRatio.toFixed(4)),
+          pixelCell(row, (diff) => diff.meanPixelDiff.toFixed(2)),
           row.failures.join('; ') || '',
         ]),
       ),
@@ -245,27 +332,52 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
     lines.push('');
     lines.push(FENCE_NOTE);
     lines.push('');
-    lines.push(metricTable(rows, ['load.cpu', 'load.gpuComplete', 'load.presentedProxy']));
+    lines.push(metricTable(rows, ['load.mainThread', 'load.complete', 'load.presentedProxy']));
     lines.push('');
     lines.push('### Motion: combined pan + zoom');
     lines.push('');
-    lines.push(metricTable(rows, ['panZoom.cpu.p50', 'panZoom.cpu.p95', 'panZoom.cpu.p99', 'panZoom.interval.p95', 'panZoom.missed']));
+    lines.push(metricTable(rows, ['panZoom.mainThread.p50', 'panZoom.mainThread.p95', 'panZoom.mainThread.p99', 'panZoom.interval.p95', 'panZoom.missed']));
+    lines.push('');
+    lines.push(MAIN_THREAD_NOTE);
     lines.push('');
     lines.push('### Motion: isolated paths');
     lines.push('');
-    lines.push(metricTable(rows, ['pan.cpu.p50', 'pan.cpu.p95', 'zoom.cpu.p50', 'zoom.cpu.p95', 'drag1.cpu.p50', 'drag100.cpu.p50', 'drag100.cpu.p95']));
+    lines.push(
+      metricTable(rows, ['pan.mainThread.p50', 'pan.mainThread.p95', 'zoom.mainThread.p50', 'zoom.mainThread.p95', 'drag1.mainThread.p50', 'drag100.mainThread.p50', 'drag100.mainThread.p95', 'drag100.interval.p95', 'drag100.missed']),
+    );
+    lines.push('');
+    lines.push(MAIN_THREAD_NOTE);
+    lines.push('');
+    lines.push('### Completed frames');
+    lines.push('');
+    lines.push(COMPLETED_NOTE);
+    lines.push('');
+    lines.push(
+      metricTable(rows, ['fence.idle', 'panZoom.completed.p50', 'panZoom.completed.p95', 'drag100.completed.p50', 'drag100.completed.p95', 'load.complete', 'edit.completed.p50']),
+    );
     lines.push('');
     lines.push('### Edits and memory');
     lines.push('');
-    lines.push(FENCE_NOTE);
-    lines.push('');
-    lines.push(metricTable(rows, ['edit.cpu.p50', 'edit.presentedProxy.p50', 'memory.jsHeap', 'memory.gpuEstimate']));
+    lines.push(metricTable(rows, ['edit.mainThread.p50', 'memory.jsHeap', 'memory.gpuEstimate']));
     lines.push('');
     lines.push(`### Compared with ${REFERENCE_VARIANT}`);
     lines.push('');
-    lines.push('"lower"/"higher" says which median is lower than the reference; for every metric here lower is better. Values whose difference is inside the threshold are "not distinguishable".');
+    lines.push(
+      '"lower"/"higher" says which median is lower than the reference; for every metric here lower is better. Values whose difference is inside the threshold are "not distinguishable". ' +
+        'Missed frames show both values and the difference, without a verdict.',
+    );
     lines.push('');
-    lines.push(comparisonTable(rows, ['load.cpu', 'load.presentedProxy', 'panZoom.cpu.p50', 'panZoom.cpu.p95', 'drag100.cpu.p50', 'edit.presentedProxy.p50']));
+    lines.push('Main thread and frame pacing:');
+    lines.push('');
+    lines.push(
+      comparisonTable(rows, ['load.mainThread', 'panZoom.mainThread.p50', 'panZoom.interval.p95', 'panZoom.missed', 'drag100.mainThread.p50', 'drag100.interval.p95', 'drag100.missed']),
+    );
+    lines.push('');
+    lines.push(
+      'Completed work. Where the fence kinds differ (Fences column), both values and the difference are shown and marked indicative, because the completion signals measure different things; no verdict is given.',
+    );
+    lines.push('');
+    lines.push(comparisonTable(rows, ['fence.idle', 'load.complete', 'panZoom.completed.p50', 'panZoom.completed.p95', 'drag100.completed.p50', 'edit.completed.p50'], true));
   }
   lines.push('');
   return lines.join('\n');

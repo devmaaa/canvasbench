@@ -1,6 +1,6 @@
 // PixiJS: one Graphics object per node in one Container. The camera is the
 // container transform. Rendering is explicit: the ticker is not started and
-// every change is followed by app.render(), so frame CPU time contains the render.
+// every change is followed by app.render(), so frame main-thread time contains the render.
 
 import { Application, Container, FillGradient, Graphics, GraphicsPath, RendererType } from 'pixi.js';
 import type { Adapter, AdapterOptions } from '../contract.ts';
@@ -116,7 +116,9 @@ export async function create(options: AdapterOptions): Promise<Adapter> {
         child.destroy({ children: true });
       }
       objects = next.nodes.map(buildGraphics);
-      root.addChild(...objects);
+      // One at a time, as Container.addChild(...objects) does internally; spreading
+      // 100,000 arguments would depend on the engine's argument limit.
+      for (const object of objects) root.addChild(object);
       applyCamera(next.camera);
       app.render();
     },

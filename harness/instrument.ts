@@ -1,8 +1,9 @@
 // Installed before any adapter code is loaded. It observes, it never changes
 // what an adapter draws:
 // - wraps requestAnimationFrame to time every callback an adapter schedules;
-// - records each GPUDevice and WebGL context the page creates, so the harness
-//   can fence them;
+// - records each GPUDevice, WebGL context and 2D context created on an
+//   HTMLCanvasElement, so the harness can fence them (OffscreenCanvas contexts
+//   are not recorded);
 // - estimates WebGPU buffer and texture bytes from creation sizes;
 // - collects WebGPU validation errors and uncaught page errors.
 // It deliberately does not wrap per-draw calls, so instrumentation cost does
@@ -15,6 +16,16 @@ export interface GpuAdapterInfo {
   description: string;
 }
 
+export interface Canvas2dRecord {
+  context: CanvasRenderingContext2D;
+  /**
+   * The willReadFrequently value the creating getContext call passed, or null when it passed none.
+   * getContextAttributes() reports false for both false and "not passed", but Chrome treats them
+   * differently: a canvas created without the attribute moves to CPU rasterisation after two readbacks.
+   */
+  requestedWillReadFrequently: boolean | null;
+}
+
 export const nativeRequestAnimationFrame: (callback: FrameRequestCallback) => number = window.requestAnimationFrame.bind(window);
 
 export const observed = {
@@ -22,6 +33,7 @@ export const observed = {
   gpuDevices: [] as GPUDevice[],
   gpuAdapters: [] as GpuAdapterInfo[],
   webglContexts: [] as (WebGLRenderingContext | WebGL2RenderingContext)[],
+  canvas2dContexts: [] as Canvas2dRecord[],
   gpuEstimatedBytes: 0,
   errors: [] as string[],
 };
@@ -113,12 +125,19 @@ function trackDestroy(resource: GPUBuffer | GPUTexture, bytes: number): void {
   };
 }
 
-function installWebGlObservers(): void {
+function installContextObservers(): void {
+  // The options are passed through untouched, so an adapter's canvas is created exactly as without the harness.
   const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, id: string, options?: unknown) => RenderingContext | null;
   HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, id: string, options?: unknown) {
     const context = getContext.call(this, id, options);
     if (context instanceof WebGL2RenderingContext || context instanceof WebGLRenderingContext) {
       if (!observed.webglContexts.includes(context)) observed.webglContexts.push(context);
+    } else if (context instanceof CanvasRenderingContext2D) {
+      // Only the first call creates the context, so only its options count.
+      if (!observed.canvas2dContexts.some((record) => record.context === context)) {
+        const requested = (options as CanvasRenderingContext2DSettings | undefined)?.willReadFrequently;
+        observed.canvas2dContexts.push({ context, requestedWillReadFrequently: requested === undefined ? null : !!requested });
+      }
     }
     return context;
   } as typeof HTMLCanvasElement.prototype.getContext;
@@ -146,5 +165,5 @@ export function readMemory(): MemoryReading {
 
 installAnimationFrameTiming();
 installWebGpuObservers();
-installWebGlObservers();
+installContextObservers();
 installErrorObservers();

@@ -1,13 +1,13 @@
 {
   "name": "PixiJS",
+  "tier": "renderer",
+  "tierReason": "A retained display list drawn on WebGPU or WebGL, with pointer events, but no document model or editing operations; Pixi describes itself as a rendering engine.",
+  "capabilities": ["paths", "text", "images", "hit-testing"],
   "package": "pixi.js",
   "version": "8.23.0",
   "homepage": "https://pixijs.com",
   "licence": "MIT",
-  "backends": [
-    "webgpu",
-    "webgl"
-  ],
+  "backends": ["webgpu", "webgl"],
   "deviations": [
     {
       "what": "antialias: true",
@@ -38,6 +38,7 @@
   "uncertain": [
     "The `signed` (hole detection) argument of the GraphicsPath constructor is public in the type definitions but not described in the guides.",
     "No GraphicsContext sharing. The Graphics guide describes sharing one context between Graphics that look the same. The rects and stress scenes repeat one size in eight colours, so sharing would help Pixi there; it is not used because it depends on knowing the scene repeats itself, which the other participants are not told either.",
-    "One FillGradient per gradient node instead of one per colour pair, for the same reason."
+    "One FillGradient per gradient node instead of one per colour pair, for the same reason.",
+    "Shadows are listed as absent: drop shadows come from the separate pixi-filters package, not from pixi.js itself."
   ]
 }

@@ -45,7 +45,11 @@ function buildPath(node: SceneNode, x: number): Path2D {
 }
 
 function getContext2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
-  const context = canvas.getContext('2d');
+  // false is the specified default. Passing it explicitly matters only to Chrome's
+  // readback heuristic: a canvas created without the attribute is moved to CPU
+  // rasterisation after two getImageData calls, which the harness's readback
+  // fence makes. Konva passes it explicitly too. See info.json.
+  const context = canvas.getContext('2d', { willReadFrequently: false });
   if (!context) {
     throw new Error('Canvas 2D context unavailable');
   }
@@ -116,7 +120,7 @@ export async function create(options: AdapterOptions): Promise<Adapter> {
   }
 
   return {
-    fenceKind: 'none',
+    fenceKind: 'canvas2d-readback',
     load(next) {
       nodes = next.nodes;
       camera = next.camera;

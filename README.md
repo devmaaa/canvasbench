@@ -16,15 +16,23 @@ later as a participant under the same rules as everyone else.
 
 ## Participants
 
-| Name | Library | Backends | Notes |
-| --- | --- | --- | --- |
-| `canvas2d` | none (Canvas 2D API) | canvas2d | The reference row of every table. |
-| `pixi` | [PixiJS](https://pixijs.com) 8.23.0 | webgpu, webgl | Fails the sample if Pixi falls back to the other backend. |
-| `konva` | [Konva](https://konvajs.org) 10.13.0 | canvas2d | Shows what a scene library adds on top of Canvas 2D. |
+| Name | Library | Tier | Offers | Backends | Completion fence | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `canvas2d` | none (Canvas 2D API) | renderer | paths, text, shadows, images | canvas2d | `canvas2d-readback` | The reference row of every table. |
+| `pixi` | [PixiJS](https://pixijs.com) 8.23.0 | renderer | paths, text, images, hit testing | webgpu, webgl | `webgpu-submitted-work-done`, `webgl2-fence-sync` | Fails the sample if Pixi falls back to the other backend. |
+| `konva` | [Konva](https://konvajs.org) 10.13.0 | scene-library | paths, text, shadows, images, hit testing | canvas2d | `canvas2d-readback` | Shows what a scene library adds on top of Canvas 2D. |
 
-Each adapter folder has an `info.json` that lists every setting that differs
-from the library defaults, why, and the documentation it follows. It also lists
-the usages the author was unsure of.
+Tiers: a **renderer** draws what it is told and leaves the scene to the
+application; a **scene-library** keeps a retained graph of objects with
+properties and events; an **editor** adds a document model with editing
+operations such as undo. Konva is a scene library: it keeps shapes, events,
+hit testing and a transform tool, but no document model or undo. "Offers"
+lists what each participant provides as a product (of paths, text, shadows,
+images, hit testing, undo), whether or not this benchmark measures it yet.
+
+Each adapter folder has an `info.json` that lists the tier and capabilities,
+every setting that differs from the library defaults, why, and the
+documentation it follows. It also lists the usages the author was unsure of.
 
 ## Scenes
 
@@ -53,7 +61,8 @@ npm run bench               # all participants, all scenes, 7 runs
 ```
 
 `npm run bench` writes to `results/<machine>/<date>/`. A full run is 112
-samples of about 20 seconds each, so expect roughly 45 minutes. Close other applications first, and run on mains power: the
+samples of about 25 seconds each (much longer for Konva on `stress`, whose
+fenced frames take over 100 ms each), so expect roughly an hour. Close other applications first, and run on mains power: the
 passport records the power source, but it cannot undo its effect.
 
 Useful options (`npm run bench -- --name=value`):
@@ -66,6 +75,7 @@ Useful options (`npm run bench -- --name=value`):
 | `--duration` | 5000 | ms of each camera path |
 | `--drag-duration` | 1000 | ms of each drag path |
 | `--edits` | 12 | single edits per sample |
+| `--completed-frames` | 60 | fenced frames per motion operation, in a block of their own (0 turns them off) |
 | `--operations` | all | `panZoom,pan,zoom,drag1,drag100` |
 | `--label` | today's date | name of the result folder |
 | `--out` | `results/<machine>/<label>` | result folder |
@@ -75,9 +85,10 @@ The static server listens on port 5310; set `CANVAS_BENCH_PORT` to change it.
 
 Other commands:
 
-- `npm run pixels`: only the pixel check, for all participants and scenes, with the difference numbers.
+- `npm run pixels`: only the pixel check (initial and 4× zoomed view), for all participants and scenes, with the difference numbers.
 - `npm run summarize -- <result folder>`: rebuild `summary.json` and `summary.md` from the raw files.
-- `npm run probe:canvas2d-fence`: the experiment behind the Canvas 2D fence decision (see METHODOLOGY.md).
+- `npm run probe:canvas2d-fence`: does a 1×1 readback wait for Canvas 2D rasterisation (see METHODOLOGY.md).
+- `npm run probe:canvas2d-gpu-path`: does the idle readback tell a GPU-rasterised canvas from a CPU one; the evidence behind the per-sample check.
 - `npm run typecheck` and `npm test`.
 
 ## Reading the results
@@ -91,25 +102,43 @@ A result folder holds:
 
 In `summary.md`, each value is the median across runs ± the median absolute
 deviation. Frame values are first summarised as p50/p95/p99 inside each run;
-the table shows the median of those across runs. "Fence" is the signal used to
-decide that GPU work had finished. Columns that wait on a fence only compare
-rows with the same fence kind. The comparison table states, for each
-participant, whether its median is lower or higher than the Canvas 2D
-reference. A difference smaller than the noise threshold is reported as "not
-distinguishable". A row that failed qualification stays in the tables, marked
-failed, with its reasons.
+the table shows the median of those across runs.
+
+- **Main thread** columns are JavaScript time on the page's main thread: the
+  mutation plus the adapter's animation-frame callbacks. They exclude GPU work
+  and, for Canvas 2D, rasterisation, which Chrome does later in its GPU process.
+  Frame interval and missed frames show when that hidden work delays frames.
+- **Completed** columns run until the participant's completion signal (its
+  "fence") reports the work finished: a 1×1 readback for Canvas 2D,
+  `onSubmittedWorkDone` for WebGPU, a fence sync for WebGL2. They come from a
+  separate block of fenced frames. This is latency to "work finished", not to
+  pixels on the display. The idle fence cost column shows what each signal
+  costs on its own.
+
+The comparison tables state, for each participant, whether its median is
+lower or higher than the Canvas 2D reference. A difference smaller than the
+noise threshold is reported as "not distinguishable". Completed columns of
+rows with different fence kinds show both values and the difference, marked
+indicative, without a verdict. Missed frames show both values without a
+verdict. A row that failed qualification stays in the tables, marked failed,
+with its reasons. If any sample ran on battery power or in low-power mode,
+the summary starts with a warning.
 
 ## Adding a participant
 
 1. Create `adapters/<name>/adapter.ts`. It exports `create(options)` that
    returns an `Adapter` as described in [`adapters/contract.ts`](adapters/contract.ts).
 2. Create `adapters/<name>/info.json` (`ParticipantInfo` in the same file).
-   Give the exact version, and list every deviation from the library defaults
-   with a reason and a documentation link.
+   Give the exact version, the tier and capabilities, and list every deviation
+   from the library defaults with a reason and a documentation link. Declare
+   the fence kind that matches the backend. A Canvas 2D participant can use
+   `canvas2d-readback` only if its visible canvases are created with an
+   explicit `willReadFrequently: false`; see METHODOLOGY.md.
 3. Add one line to [`adapters/registry.ts`](adapters/registry.ts).
 4. Add the library with an exact version: `npm install --save-exact <package>@<version>`.
 5. Run `npm run build`, then `npm run pixels -- --participants=<name>`. The
-   participant must pass the pixel check on every scene before its timings mean anything.
+   participant must pass the pixel check on every scene, in both views, before
+   its timings mean anything.
 
 The rule for every adapter: use the library defaults, plus only what that
 library's own documentation recommends for performance. If a usage is not

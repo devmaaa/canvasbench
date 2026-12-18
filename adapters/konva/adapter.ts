@@ -1,7 +1,7 @@
 // Konva: one Stage, one Layer, one Konva shape per node. The camera is the
 // stage position and scale. Konva redraws automatically (autoDrawEnabled,
 // on by default): a change schedules one layer draw in the next animation
-// frame, which the harness counts as frame CPU time.
+// frame, which the harness counts as frame main-thread time.
 
 import Konva from 'konva';
 import type { Adapter, AdapterOptions } from '../contract.ts';
@@ -80,12 +80,14 @@ export async function create(options: AdapterOptions): Promise<Adapter> {
   }
 
   return {
-    fenceKind: 'none',
+    fenceKind: 'canvas2d-readback',
     load(next) {
       nodes = next.nodes;
       layer.destroyChildren();
       shapes = next.nodes.map(buildShape);
-      layer.add(...shapes);
+      // One at a time, as Layer.add(...shapes) does internally; spreading 100,000
+      // arguments would depend on the engine's argument limit.
+      for (const shape of shapes) layer.add(shape);
       applyCamera(next.camera);
     },
     setCamera(camera) {

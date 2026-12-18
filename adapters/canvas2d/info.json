@@ -1,5 +1,8 @@
 {
   "name": "Canvas 2D (no library)",
+  "tier": "renderer",
+  "tierReason": "The browser's immediate-mode drawing API: it keeps no objects, so the application owns the scene.",
+  "capabilities": ["paths", "text", "shadows", "images"],
   "package": null,
   "version": null,
   "homepage": "https://html.spec.whatwg.org/multipage/canvas.html",
@@ -13,11 +16,17 @@
     },
     {
       "what": "Drawing is coalesced into one requestAnimationFrame callback per frame.",
-      "why": "Several changes inside one frame draw once, as every scene library here also does. The callback time is counted as frame CPU time.",
+      "why": "Several changes inside one frame draw once, as every scene library here also does. The callback time is counted as frame main-thread time.",
       "source": "https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame"
+    },
+    {
+      "what": "getContext('2d', { willReadFrequently: false }) instead of getContext('2d')",
+      "why": "false is the specified default, so the context is the same. Chrome, however, treats a canvas created without the attribute differently: after two getImageData calls it moves it to CPU rasterisation for good. The harness's completion fence reads one pixel back after each fenced frame, so without the explicit value the fence itself would change how the canvas is drawn (measured in METHODOLOGY.md). Konva passes the attribute explicitly in its own code.",
+      "source": "https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently"
     }
   ],
   "uncertain": [
-    "No culling of off-screen nodes. During pan and zoom a few edge nodes leave the view and are still submitted. Pixi and Konva do not cull by default either."
+    "No culling of off-screen nodes. During pan and zoom a few edge nodes leave the view and are still submitted. Pixi and Konva do not cull by default either.",
+    "Hit testing is listed as absent: the API offers isPointInPath() on one path at a time, but no lookup of which object is under a point; that is left to the application."
   ]
 }

@@ -5,6 +5,7 @@
 //   --duration=5000                      ms of each camera path
 //   --drag-duration=1000                 ms of each drag path
 //   --edits=12                           single edits per sample
+//   --completed-frames=60                fenced frames per motion operation, in their own block (0: none)
 //   --operations=panZoom,pan,zoom,drag1,drag100
 //   --label=<name>                       result folder suffix (default: today's date)
 //   --out=<dir>                          result folder (default: results/<machine>/<label>)
@@ -32,9 +33,10 @@ import { writeSummary } from './summary.ts';
 
 const PROTOCOL =
   'Per sample: fresh browser context; scene JSON fetched and parsed, adapter created and refresh measured before timing. ' +
-  'Load = load() plus adapter rAF callbacks until the first frame; GPU-complete = fence after that frame (none for Canvas 2D); presented proxy = one more rAF. ' +
-  'Motion paths: per frame, synchronous mutation plus adapter rAF callback time; frames are not fenced individually. ' +
-  'Edits: committed single-node move, fenced, plus one rAF. Variants interleaved; order reversed on odd runs.';
+  'Load main thread = load() plus adapter rAF callbacks until the first frame; load complete = end of the fence after that frame; presented proxy = one more rAF. ' +
+  'Motion paths: per frame, synchronous mutation plus adapter rAF callback time (main thread), frames not fenced; then a separate block of fenced frames ' +
+  '(mutation, adapter frame, fence) for completed-frame time. Edits: committed single-node move; main thread, and completed = edit call to end of fence. ' +
+  'Idle fence cost measured after load and at the end. Variants interleaved; order reversed on odd runs.';
 
 function sampleFileName(scene: string, variant: string, run: number): string {
   return `${scene}--${variant.replace(':', '-')}--run-${run}.json`;
@@ -59,6 +61,7 @@ async function main(): Promise<void> {
     dragDurationMs: Number(args['drag-duration'] ?? 1000),
     editSamples: Number(args.edits ?? 12),
     operations,
+    completedFrames: Number(args['completed-frames'] ?? 60),
   };
   const headed = args.headed === 'true';
 
@@ -114,13 +117,21 @@ async function main(): Promise<void> {
             scene,
             run,
             order: position,
-            options: { durationMs: options.durationMs, dragDurationMs: options.dragDurationMs, editSamples: options.editSamples, operations },
+            options: {
+              durationMs: options.durationMs,
+              dragDurationMs: options.dragDurationMs,
+              editSamples: options.editSamples,
+              operations,
+              completedFrames: options.completedFrames,
+            },
           });
           writeFileSync(join(directory, 'samples', sampleFileName(scene, variant, run)), JSON.stringify(sample) + '\n');
           const result = sample.result;
           const status = sample.error ?? (result?.errors.length ? result.errors.join('; ') : 'ok');
           console.log(
-            `run ${run} ${scene} ${variant}: load ${result?.load.cpuMs.toFixed(1) ?? '—'} ms, pan+zoom p50 ${result?.operations.panZoom?.cpuMs.p50.toFixed(2) ?? '—'} ms — ${status}`,
+            `run ${run} ${scene} ${variant}: load main thread ${result?.load.mainThreadMs.toFixed(1) ?? '—'} ms, ` +
+              `pan+zoom main thread p50 ${result?.operations.panZoom?.mainThreadMs.p50.toFixed(2) ?? '—'} ms, ` +
+              `completed p50 ${result?.operations.panZoom?.completed?.completedMs.p50.toFixed(2) ?? '—'} ms — ${status}`,
           );
         }
       }

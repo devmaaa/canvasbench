@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { comparePixels, type RgbaImage } from './pixel-diff.ts';
-import { PIXEL_THRESHOLD, qualifyPixels, qualifySample } from './qualify.ts';
+import { PIXEL_THRESHOLD, READBACK_GPU_PATH_MIN_IDLE_MS, qualifyPixels, qualifySample } from './qualify.ts';
 import type { SampleRecord } from './sample.ts';
 
 const BACKGROUND = '#1f2126';
@@ -81,7 +81,34 @@ test('a blank candidate fails on ink ratio', () => {
   assert.equal(diff.inkRatio, 0);
   const result = qualifyPixels(diff, false, []);
   assert.equal(result.passed, false);
-  assert.ok(result.failures.some((failure) => failure.startsWith('Ink ratio')));
+  assert.ok(result.failures.some((failure) => failure.includes('ink ratio')));
+});
+
+/** Stress-scene objects at 1× are about 5×5 device px every 7 px; at the zoomed view (4×) about 20×20 every 28 px. */
+function stressGrid(width: number, height: number, size: number, pitch: number, skip: (index: number) => boolean = () => false): RgbaImage {
+  const image = blank(width, height);
+  let index = 0;
+  for (let y = 1; y + size < height; y += pitch) {
+    for (let x = 1; x + size < width; x += pitch) {
+      if (!skip(index)) fillRect(image, x, y, size, size, [125, 109, 232]);
+      index++;
+    }
+  }
+  return image;
+}
+
+test('one missing stress object is below the limit at 1×, caught at 4×', () => {
+  // Every offset of the missing object relative to the 16×16 block grid.
+  for (let shift = 0; shift < 16; shift++) {
+    const small = comparePixels(stressGrid(320, 160, 5, 7), stressGrid(320, 160, 5, 7, (index) => index === 100 + shift), BACKGROUND);
+    assert.ok(qualifyPixels(small, false, []).passed, `1× shift ${shift} ${small.maxBlockDiff}`);
+  }
+  for (let offset = 0; offset < 16; offset++) {
+    const reference = stressGrid(640, 320, 20, 28);
+    const candidate = stressGrid(640, 320, 20, 28, (index) => index === 30 + offset);
+    const diff = comparePixels(reference, candidate, BACKGROUND);
+    assert.equal(qualifyPixels(diff, false, [], 'zoomed').passed, false, `4× object ${offset}: ${diff.maxBlockDiff}`);
+  }
 });
 
 test('thresholds are ordered sensibly', () => {
@@ -96,6 +123,8 @@ test('reference passes when it drew something, fails when blank', () => {
   assert.equal(qualifyPixels(empty, true, []).passed, false);
   assert.equal(qualifyPixels(null, false, []).passed, false);
 });
+
+const EMPTY = { p50: 0, p95: 0, p99: 0, min: 0, max: 0, count: 0 };
 
 function sample(overrides: Partial<SampleRecord> = {}): SampleRecord {
   return {
@@ -120,14 +149,17 @@ function sample(overrides: Partial<SampleRecord> = {}): SampleRecord {
       scripts: ['/assets/index-a.js', '/assets/adapter-pixi-b.js', '/assets/WebGLRenderer-c.js'],
     },
     result: {
-      load: { syncMs: 1, callbackMs: 0, cpuMs: 1, gpuCompleteMs: 2, presentedProxyMs: 3 },
+      load: { syncMs: 1, callbackMs: 0, mainThreadMs: 1, completeMs: 2, presentedProxyMs: 3 },
       operations: {},
-      edits: { cpuMs: { p50: 0, p95: 0, p99: 0, min: 0, max: 0, count: 0 }, presentedProxyMs: { p50: 0, p95: 0, p99: 0, min: 0, max: 0, count: 0 }, raw: { cpu: [], presentedProxy: [] } },
+      edits: { mainThreadMs: EMPTY, completedMs: EMPTY, presentedProxyMs: EMPTY, raw: { mainThread: [], completed: [], presentedProxy: [] } },
+      fence: { kind: 'webgl2-fence-sync', idleMs: { afterLoad: [0.05], atEnd: [0.05] }, canvas2d: [] },
       memory: { jsHeapBytes: 1, gpuEstimatedBytes: null, adapter: {} },
       errors: [],
     },
     error: null,
     pageErrors: [],
+    consoleMessages: [],
+    power: { source: 'ac', lowPowerMode: false, detail: '' },
     loadAverage: { before: [], after: [] },
     freeMemoryBytes: { before: 0, after: 0 },
     ...overrides,
@@ -148,4 +180,29 @@ test('errors, wrong node counts, foreign adapters and missing isolation fail a s
   const isolated = sample({ info: { ...base.info!, crossOriginIsolated: false } });
   assert.match(qualifySample(isolated, 10000).failures.join(), /cross-origin/);
   assert.equal(qualifySample(sample({ result: null }), 10000).passed, false);
+});
+
+function readbackSample(afterLoad: number[], atEnd: number[], fenced = true): SampleRecord {
+  const base = sample();
+  const canvas = { width: 2880, height: 1800, connected: true, requestedWillReadFrequently: false, fenced };
+  return sample({
+    variant: 'canvas2d:canvas2d',
+    participant: 'canvas2d',
+    backend: 'canvas2d',
+    info: { ...base.info!, participant: 'canvas2d', backend: 'canvas2d', fenceKind: 'canvas2d-readback', scripts: ['/assets/adapter-canvas2d-a.js'] },
+    result: { ...base.result!, fence: { kind: 'canvas2d-readback', idleMs: { afterLoad, atEnd }, canvas2d: [canvas] } },
+  });
+}
+
+test('a readback-fenced sample qualifies only while idle readbacks look like the GPU path', () => {
+  const gpu = [0.25, 0.27, 0.3];
+  const cpu = [0.005, 0.01, 0.005];
+  assert.ok(qualifySample(readbackSample(gpu, gpu), 10000).passed);
+  const leftAtEnd = qualifySample(readbackSample(gpu, cpu), 10000);
+  assert.equal(leftAtEnd.passed, false);
+  assert.match(leftAtEnd.failures.join(), /left the GPU raster path at the end/);
+  assert.equal(qualifySample(readbackSample(cpu, cpu), 10000).passed, false);
+  assert.match(qualifySample(readbackSample([], gpu), 10000).failures.join(), /No idle readback/);
+  assert.match(qualifySample(readbackSample(gpu, gpu, false), 10000).failures.join(), /read no canvas/);
+  assert.ok(READBACK_GPU_PATH_MIN_IDLE_MS > 0.01 && READBACK_GPU_PATH_MIN_IDLE_MS < 0.25);
 });
