@@ -24,5 +24,8 @@ These settings require repository administration on GitHub. Tracking the
    approval and dismiss stale approvals on new commits.
 6. Enable private vulnerability reporting, dependency alerts, secret scanning
    and push protection where available. Confirm that the private report form
-   works. Review dependency updates individually. Participant versions must
-   agree with the adapter metadata and pass fresh visual checks.
+   works. Review security fixes separately from routine updates.
+7. Check major upgrades individually. When upgrading Node.js, align
+   `.node-version` and `@types/node`. For each participant update, sync the
+   adapter's `info.json` and README, then run `npm run pixels` and review
+   the differences before merging. Keep historical results unchanged.

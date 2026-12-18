@@ -48,7 +48,8 @@ investigation.
 
 ## Environment
 
-- Google Chrome, driven by playwright-core 1.65.2 with `channel: 'chrome'`,
+- Google Chrome, driven by the version of `playwright-core` pinned in
+  `package.json` with `channel: 'chrome'`,
   headless by default. Flags: `--enable-unsafe-webgpu` (needed on Linux),
   `--enable-precise-memory-info`, and the three flags that stop background
   throttling. The hardware backend is used as the browser chooses; no software

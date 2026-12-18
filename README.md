@@ -31,7 +31,7 @@ the [security policy](SECURITY.md).
 | --- | --- | --- | --- | --- | --- | --- |
 | `canvas2d` | none (Canvas 2D API) | renderer | paths, text, shadows, images | canvas2d | `canvas2d-readback` | The reference row of every table. |
 | `pixi` | [PixiJS](https://pixijs.com) 8.23.0 | renderer | paths, text, images, hit testing | webgpu, webgl | `webgpu-submitted-work-done`, `webgl2-fence-sync` | Fails the sample if Pixi falls back to the other backend. |
-| `konva` | [Konva](https://konvajs.org) 10.13.0 | scene-library | paths, text, shadows, images, hit testing | canvas2d | `canvas2d-readback` | Shows what a scene library adds on top of Canvas 2D. |
+| `konva` | [Konva](https://konvajs.org) 10.14.0 | scene-library | paths, text, shadows, images, hit testing | canvas2d | `canvas2d-readback` | Shows what a scene library adds on top of Canvas 2D. |
 
 Tiers: a **renderer** draws what it is told and leaves the scene to the
 application; a **scene-library** keeps a retained graph of objects with
@@ -60,7 +60,7 @@ and the build refuses to run on different bytes.
 
 ## Running it
 
-You need Node 24.18 (see `.node-version`) and Google Chrome installed in the
+Use the Node.js version in `.node-version` and Google Chrome installed in the
 usual place. Playwright drives that Chrome; it does not download a browser.
 The code is tested on macOS on Apple Silicon. It is written to run on Linux too,
 but that has not been tried yet.
