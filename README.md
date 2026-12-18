@@ -1,18 +1,29 @@
-# canvas-bench
+# CanvasBench
+
+**Experimental.** Measurements and qualification rules are evolving.
+Cite the exact Git revision when sharing results. See the
+[changelog](CHANGELOG.md) for changes that affect comparisons.
 
 An open benchmark for 2D canvas rendering on the web. It draws the same seeded
 scenes with several rendering libraries in Google Chrome and measures scene load,
 camera motion, dragging and single edits. Raw samples are kept for every number.
 
-The goal is measurements that explain something, not a ranking. Every result
-set records the exact machine, browser, library versions and scene bytes. Each
-participant must pass a pixel check against a plain Canvas 2D reference, so no
-participant gets ahead by drawing less. The tables say which differences this
-machine can and cannot resolve. [METHODOLOGY.md](METHODOLOGY.md) describes what
-each number includes and what it cannot observe.
+Each result set records the machine, browser, library versions and scene
+digests. A pixel check compares two static views with a plain Canvas 2D
+reference. It cannot verify every motion frame or edit. Differences reported
+by the comparison tables depend on the measured noise and the comparison
+heuristic. Read the [methodology](METHODOLOGY.md) before interpreting them.
 
 Disclosure: the maintainer develops Ktav, a canvas engine. Ktav will be added
 later as a participant under the same rules as everyone else.
+
+## Contributing
+
+We welcome reproducible bug reports, independent reviews of the measurement
+protocol and corrections from library authors. See the
+[contribution guide](CONTRIBUTING.md), [decision process](GOVERNANCE.md)
+and [code of conduct](CODE_OF_CONDUCT.md). For private disclosures, follow
+the [security policy](SECURITY.md).
 
 ## Participants
 

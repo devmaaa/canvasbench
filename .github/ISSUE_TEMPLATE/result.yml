@@ -1,0 +1,32 @@
+name: Report a bug or challenge a result
+description: Share a minimal reproduction or evidence of a misleading comparison.
+body:
+  - type: markdown
+    attributes:
+      value: Omit private paths, credentials and personal data. For security reports, follow SECURITY.md.
+  - type: input
+    id: revision
+    attributes:
+      label: Git revision or result link
+      placeholder: Commit SHA, release tag, or URL
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Environment and affected row
+      description: Include browser, OS, hardware, power state, adapter, backend, scene and operation where relevant.
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: Include commands, flags, or the steps that led to the discrepancy.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Expected and observed behavior
+      description: Link sanitized raw samples, images or traces if available. Disclose relevant affiliations.
+    validations:
+      required: true

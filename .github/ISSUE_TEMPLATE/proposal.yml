@@ -1,0 +1,24 @@
+name: Propose a methodology change or adapter
+description: Discuss the question, controls and impact before implementation.
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What should this measure?
+      description: Describe the use case, proposed behavior and limits.
+    validations:
+      required: true
+  - type: textarea
+    id: controls
+    attributes:
+      label: Verification and acceptance criteria
+      description: What would show that the proposal is incorrect? Include controls or upstream guidance.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact on participants and existing results
+      description: Which rows require new measurements? Identify potential bias and relevant affiliations.
+    validations:
+      required: true
