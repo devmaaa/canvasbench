@@ -3,17 +3,31 @@ updates:
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: weekly
+      interval: daily
+    cooldown:
+      default-days: 0
     commit-message:
       prefix: "ci(deps)"
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
   - package-ecosystem: npm
     directory: "/"
     schedule:
-      interval: weekly
+      interval: daily
+    cooldown:
+      default-days: 0
     versioning-strategy: increase
     commit-message:
       prefix: "build(deps)"
-    # Participant versions must move together with adapter metadata and visual checks.
-    # Exclude them from scheduled upgrades. Review security alerts separately.
-    allow:
-      - dependency-type: development
+    # Review majors and benchmark participants in individual PRs.
+    # Participant changes need matching adapter metadata and fresh pixel checks.
+    groups:
+      tools:
+        applies-to: version-updates
+        dependency-type: development
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
