@@ -1,6 +1,7 @@
 // A row counts only if every sample ran without errors and the scene was drawn.
 // "Drawn" is checked by the pixel comparison with the Canvas 2D reference.
 
+import { ZOOMED_VIEW } from '../harness/constants.ts';
 import type { ScreenshotView } from '../harness/results.ts';
 import { median } from '../harness/stats.ts';
 import type { PixelDiff } from './pixel-diff.ts';
@@ -37,26 +38,44 @@ export function checkReadbackPath(sample: SampleRecord): string[] {
 }
 
 /**
- * Proposed pixel-check thresholds, from the numbers in METHODOLOGY.md ("Pixel
- * check"): rows that draw the scene correctly stay below a block difference of
- * 4 and an ink deviation of 0.6 %; a missing stroke scored 99.7.
+ * Pixel-check limits, from the numbers in METHODOLOGY.md ("Pixel check").
+ * A block difference above `missingObjectBlockDiff` fails the row: one missing
+ * object moves a block at least that much. A block difference above
+ * `maxBlockDiff` but not above `missingObjectBlockDiff` is a fidelity note: the
+ * row still qualifies, and the note is shown next to it. Where both limits are
+ * equal, the view has a single limit.
  */
 export interface PixelThreshold {
-  /** No 16×16 block mean may differ from the reference by more than this in any channel. */
+  /** No 16×16 block mean may differ from the reference by more than this in any channel without a note. */
   maxBlockDiff: number;
+  /** Above this a block difference fails the row. */
+  missingObjectBlockDiff: number;
   /** Ink pixels must be within this factor of the reference. */
   inkRatioMin: number;
   inkRatioMax: number;
 }
 
-export const PIXEL_THRESHOLD: PixelThreshold = { maxBlockDiff: 16, inkRatioMin: 0.99, inkRatioMax: 1.01 };
+export const PIXEL_THRESHOLD: PixelThreshold = { maxBlockDiff: 16, missingObjectBlockDiff: 16, inkRatioMin: 0.99, inkRatioMax: 1.01 };
 
-/** Per view. The zoomed view uses the same limits; METHODOLOGY.md gives the numbers measured for it. */
-export const PIXEL_THRESHOLDS: Record<ScreenshotView, PixelThreshold> = { initial: PIXEL_THRESHOLD, zoomed: PIXEL_THRESHOLD };
+/**
+ * The zoomed view: the smallest block change one missing object produced there
+ * was 31.1 (a thin stroke-only path on `paths`), the largest difference of a row
+ * that draws every object 19.1 (Pixi on `paths`); see runner/probes/missing-object.ts.
+ */
+export const ZOOMED_MISSING_OBJECT_BLOCK_DIFF = 24;
+
+export const PIXEL_THRESHOLDS: Record<ScreenshotView, PixelThreshold> = {
+  initial: PIXEL_THRESHOLD,
+  zoomed: { ...PIXEL_THRESHOLD, missingObjectBlockDiff: ZOOMED_MISSING_OBJECT_BLOCK_DIFF },
+};
+
+const VIEW_NAMES: Record<ScreenshotView, string> = { initial: 'initial view', zoomed: `zoomed view (${ZOOMED_VIEW.zoomFactor}×)` };
 
 export interface Qualification {
   passed: boolean;
   failures: string[];
+  /** Fidelity notes: differences that do not fail the row, with their numbers. */
+  notes: string[];
 }
 
 /** Checks one timing sample. */
@@ -83,27 +102,31 @@ export function qualifySample(sample: SampleRecord, expectedNodes: number): Qual
     }
   }
   failures.push(...checkReadbackPath(sample));
-  return { passed: failures.length === 0, failures: [...new Set(failures)] };
+  return { passed: failures.length === 0, failures: [...new Set(failures)], notes: [] };
 }
 
 /** Checks one pixel comparison. The reference itself passes when it drew any ink. */
 export function qualifyPixels(diff: PixelDiff | null, isReference: boolean, screenshotErrors: string[], view: ScreenshotView = 'initial'): Qualification {
   const threshold = PIXEL_THRESHOLDS[view];
   const failures = [...screenshotErrors];
+  const notes: string[] = [];
   if (!diff) {
     failures.push('No pixel comparison');
-    return { passed: false, failures };
+    return { passed: false, failures, notes };
   }
   if (isReference) {
     if (diff.referenceInkPixels === 0) failures.push('Reference drew nothing');
-    return { passed: failures.length === 0, failures };
+    return { passed: failures.length === 0, failures, notes };
   }
-  if (diff.maxBlockDiff > threshold.maxBlockDiff) {
+  const largest = diff.maxBlockDiff.toFixed(1);
+  if (diff.maxBlockDiff > threshold.missingObjectBlockDiff) {
     const share = (diff.blocksOver16 * 100).toFixed(3);
-    failures.push(`${view} view: a block differs by ${diff.maxBlockDiff.toFixed(1)} (limit ${threshold.maxBlockDiff}); ${share} % of blocks differ by more than 16`);
+    failures.push(`${VIEW_NAMES[view]}: a block differs by ${largest} (limit ${threshold.missingObjectBlockDiff}); ${share} % of blocks differ by more than 16`);
+  } else if (diff.maxBlockDiff > threshold.maxBlockDiff) {
+    notes.push(`${VIEW_NAMES[view]}: largest block difference ${largest}, above ${threshold.maxBlockDiff}, within the missing-object limit ${threshold.missingObjectBlockDiff}`);
   }
   if (diff.inkRatio < threshold.inkRatioMin || diff.inkRatio > threshold.inkRatioMax) {
-    failures.push(`${view} view: ink ratio ${diff.inkRatio.toFixed(4)} outside ${threshold.inkRatioMin}–${threshold.inkRatioMax}`);
+    failures.push(`${VIEW_NAMES[view]}: ink ratio ${diff.inkRatio.toFixed(4)} outside ${threshold.inkRatioMin}–${threshold.inkRatioMax}`);
   }
-  return { passed: failures.length === 0, failures };
+  return { passed: failures.length === 0, failures, notes };
 }

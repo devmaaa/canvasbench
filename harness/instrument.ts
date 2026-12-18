@@ -1,6 +1,7 @@
 // Installed before any adapter code is loaded. It observes, it never changes
 // what an adapter draws:
-// - wraps requestAnimationFrame to time every callback an adapter schedules;
+// - wraps requestAnimationFrame to time every callback an adapter schedules,
+//   and to tell which callbacks a measured change scheduled (see trackChange);
 // - records each GPUDevice, WebGL context and 2D context created on an
 //   HTMLCanvasElement, so the harness can fence them (OffscreenCanvas contexts
 //   are not recorded);
@@ -30,6 +31,10 @@ export const nativeRequestAnimationFrame: (callback: FrameRequestCallback) => nu
 
 export const observed = {
   callbackDurations: [] as number[],
+  /** Start times of the tracked callbacks that ran since the last resetCallbacks(). */
+  trackedCallbackStarts: [] as number[],
+  /** Summed duration of those tracked callbacks. */
+  trackedCallbackMs: 0,
   gpuDevices: [] as GPUDevice[],
   gpuAdapters: [] as GpuAdapterInfo[],
   webglContexts: [] as (WebGLRenderingContext | WebGL2RenderingContext)[],
@@ -46,6 +51,31 @@ export function nextFrame(): Promise<number> {
 /** Clears the per-frame callback timings. */
 export function resetCallbacks(): void {
   observed.callbackDurations = [];
+  observed.trackedCallbackStarts = [];
+  observed.trackedCallbackMs = 0;
+}
+
+// A callback is tracked when it was scheduled while a change was being applied
+// (between beginChange and endChange), or by a tracked callback. A callback that
+// re-schedules itself every frame from before the change (Pixi's system ticker,
+// for example) is not tracked, so it cannot make a change look unfinished.
+let changeOpen = false;
+let runningTracked: boolean | null = null;
+const pendingTracked = new Set<number>();
+
+/** Starts attributing newly scheduled animation-frame callbacks to the change. */
+export function beginChange(): void {
+  pendingTracked.clear();
+  changeOpen = true;
+}
+
+export function endChange(): void {
+  changeOpen = false;
+}
+
+/** Tracked callbacks scheduled and not yet run or cancelled. */
+export function pendingTrackedCallbacks(): number {
+  return pendingTracked.size;
 }
 
 /** Sum of adapter rAF callback time since the last reset. */
@@ -57,16 +87,36 @@ export function callbackTime(): number {
   return total;
 }
 
+const nativeCancelAnimationFrame = window.cancelAnimationFrame.bind(window);
+
 function installAnimationFrameTiming(): void {
-  window.requestAnimationFrame = (callback: FrameRequestCallback): number =>
-    nativeRequestAnimationFrame((timestamp) => {
+  window.requestAnimationFrame = (callback: FrameRequestCallback): number => {
+    // Inside a callback, the callback's own status decides; the change window only applies outside callbacks.
+    const tracked = runningTracked ?? changeOpen;
+    const id = nativeRequestAnimationFrame((timestamp) => {
+      pendingTracked.delete(id);
+      const outer = runningTracked;
+      runningTracked = tracked;
       const start = performance.now();
       try {
         callback(timestamp);
       } finally {
-        observed.callbackDurations.push(performance.now() - start);
+        const duration = performance.now() - start;
+        runningTracked = outer;
+        observed.callbackDurations.push(duration);
+        if (tracked) {
+          observed.trackedCallbackStarts.push(start);
+          observed.trackedCallbackMs += duration;
+        }
       }
     });
+    if (tracked) pendingTracked.add(id);
+    return id;
+  };
+  window.cancelAnimationFrame = (id: number): void => {
+    pendingTracked.delete(id);
+    nativeCancelAnimationFrame(id);
+  };
 }
 
 function bytesPerTexel(format: string): number {

@@ -16,6 +16,7 @@
     "summarize": "node runner/summarize.ts",
     "probe:canvas2d-fence": "node runner/probes/canvas2d-fence.ts",
     "probe:canvas2d-gpu-path": "node runner/probes/canvas2d-gpu-path.ts",
+    "probe:missing-object": "node runner/probes/missing-object.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"scenes/*.test.ts\" \"harness/*.test.ts\" \"runner/*.test.ts\""
   },

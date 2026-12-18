@@ -13,7 +13,7 @@ export type Backend = 'canvas2d' | 'webgpu' | 'webgl';
  * - webgl2-fence-sync: a WebGL2 fenceSync on every WebGL2 context the page created, polled until signalled.
  * - canvas2d-readback: a synchronous 1×1 getImageData on every visible 2D canvas the page created
  *   (see harness/fence.ts for which canvases count). It returns only after the canvas was rasterised.
- * - none: no sound completion signal exists (for example DOM or SVG); completed times are reported as unavailable.
+ * - none: no sound completion signal exists (for example DOM or SVG); work times are reported as unavailable.
  * The harness, not the adapter, performs the fence, so every adapter of one kind is fenced identically.
  */
 export type FenceKind = 'webgpu-submitted-work-done' | 'webgl2-fence-sync' | 'canvas2d-readback' | 'none';
@@ -38,6 +38,11 @@ export interface Adapter {
    * Builds the whole scene and requests the first frame. Everything until the
    * first frame is drawn counts as load: this call, plus any requestAnimationFrame
    * callback it schedules. The scene JSON is already parsed before the call.
+   *
+   * For this and every other change below, the harness measures work time
+   * (harness/work.ts): it waits for the requestAnimationFrame callbacks the call
+   * scheduled, or fences right after the call if it scheduled none. Drawing
+   * from a loop started before the call is therefore not observed.
    */
   load(scene: Scene): void | Promise<void>;
 

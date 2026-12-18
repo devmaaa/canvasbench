@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { allCapabilities, type FenceKind } from '../adapters/contract.ts';
 import { REFERENCE_VARIANT } from '../adapters/registry.ts';
+import type { WorkCase } from '../harness/results.ts';
 import { acrossRuns, type AcrossRuns } from '../harness/stats.ts';
 import { metricByKey, metrics, type MetricDefinition } from './metrics.ts';
 import { compareRows, type Comparison, type NoiseFloor } from './noise-floor.ts';
@@ -33,6 +34,10 @@ export interface RowSummary {
   /** A row counts when every sample qualified and the pixel check passed. */
   qualified: boolean;
   failures: string[];
+  /** Pixel-check fidelity notes: differences that do not fail the row. */
+  notes: string[];
+  /** How the row's changes were finished, over all qualified samples (harness/work.ts). */
+  workCases: Record<WorkCase, number>;
   /** One record per pixel-check view. */
   pixels: PixelRecord[];
   /** Highest 1-minute load average seen before or after any sample of this row. */
@@ -71,6 +76,20 @@ function readSamples(directory: string): SampleRecord[] {
 function readPixels(directory: string): PixelRecord[] {
   const file = join(directory, 'pixels', 'pixels.json');
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as PixelRecord[]) : [];
+}
+
+function countWorkCases(samples: SampleRecord[]): Record<WorkCase, number> {
+  const counts: Record<WorkCase, number> = { callbacks: 0, synchronous: 0 };
+  for (const sample of samples) {
+    const result = sample.result!;
+    counts[result.load.work.case]++;
+    for (const series of [result.edits, ...Object.values(result.operations).map((operation) => operation?.work)]) {
+      if (!series) continue;
+      counts.callbacks += series.cases.callbacks;
+      counts.synchronous += series.cases.synchronous;
+    }
+  }
+  return counts;
 }
 
 function compare(metric: MetricDefinition, row: RowSummary, reference: RowSummary | undefined, floor: NoiseFloor | null): RowComparison | null {
@@ -125,6 +144,9 @@ export function buildSummary(directory: string, meta: RunMeta, floor: NoiseFloor
         qualifiedSamples: qualifiedGroup.length,
         qualified: group.length > 0 && qualifiedGroup.length === group.length && rowPixels.length > 0 && rowPixels.every((record) => record.qualification.passed),
         failures,
+        // Pixel records written before fidelity notes existed have none.
+        notes: rowPixels.flatMap((record) => record.qualification.notes ?? []),
+        workCases: countWorkCases(qualifiedGroup),
         pixels: rowPixels,
         maxLoadAverage: loads.length ? Math.max(...loads) : null,
         lowPowerSamples: group.filter(ranOnLowPower).length,
@@ -151,15 +173,31 @@ export function buildSummary(directory: string, meta: RunMeta, floor: NoiseFloor
 }
 
 const FENCE_NOTE =
-  'Complete and presented-proxy columns wait on each row\'s own completion signal (Fence column). Rows with different fence kinds measure different things there; comparisons across fence kinds are indicative only.';
+  'Work and presented-proxy columns wait on each row\'s own completion signal (Fence column). Rows with different fence kinds measure different things there; comparisons across fence kinds are indicative only.';
 
 const MAIN_THREAD_NOTE =
-  'Main-thread time excludes GPU execution and, for Canvas 2D, rasterisation; see the completed-frame table.';
+  'Main-thread time excludes GPU execution and, for Canvas 2D, rasterisation; see the work-time table.';
 
-const COMPLETED_NOTE =
-  'Completed time runs from the mutation (or the load or edit call) to the end of the fence that follows the adapter\'s frame: latency until the work was finished, not until pixels were on the display. ' +
-  'Each signal has its own cost, shown as the idle fence cost (a fence with nothing new to wait for). canvas2d-readback is a synchronous GPU-to-CPU copy of one pixel; ' +
-  'webgpu-submitted-work-done and webgl2-fence-sync are asynchronous notifications with their own delivery delay. The motion columns come from a separate block of fenced frames, not from the free-running frames above.';
+const WORK_NOTE =
+  'Work time is how long a change (a motion frame, the load or an edit) kept the participant busy until its completion signal (fence) reported the work finished, without idle waiting for the next frame. ' +
+  'If the change scheduled animation-frame callbacks ("callbacks" in the Case column), it is the change itself plus the time from the start of the first of those callbacks to the end of a fence run right after they return. ' +
+  'If it scheduled none ("synchronous"), it is the time from the start of the change to the end of a fence run right after it. ' +
+  'It ends when the work was finished, not when pixels were on the display. Each signal has its own cost, shown as the idle fence cost (a fence with nothing new to wait for), and work time includes it. ' +
+  'canvas2d-readback is a synchronous GPU-to-CPU copy of one pixel; webgpu-submitted-work-done and webgl2-fence-sync are asynchronous notifications with their own delivery delay. ' +
+  'The motion columns come from a separate block of fenced frames, not from the free-running frames above.';
+
+function caseCell(row: RowSummary): string {
+  const { callbacks, synchronous } = row.workCases;
+  if (callbacks && synchronous) return `mixed (${callbacks} callbacks, ${synchronous} synchronous)`;
+  if (callbacks) return 'callbacks';
+  if (synchronous) return 'synchronous';
+  return '—';
+}
+
+/** The participant name, with its fidelity notes when it has any. */
+function participantCell(row: RowSummary): string {
+  return row.notes.length ? `${row.variant} (fidelity note: ${row.notes.join('; ')})` : row.variant;
+}
 
 function formatNumber(value: number, unit: MetricDefinition['unit']): string {
   if (unit === 'bytes') return `${(value / 2 ** 20).toFixed(1)} MiB`;
@@ -211,13 +249,19 @@ function metricTable(rows: RowSummary[], keys: string[]): string {
   return table(headers, rows.map((row) => [row.variant + (row.qualified ? '' : ' (failed)'), row.fenceKind, ...keys.map((key) => cell(row, key))]));
 }
 
+/** A metric table with the Case column of the work-time definition. */
+function workTable(rows: RowSummary[], keys: string[]): string {
+  const headers = ['Participant', 'Fence', 'Case', ...keys.map((key) => metricByKey(key).label)];
+  return table(headers, rows.map((row) => [row.variant + (row.qualified ? '' : ' (failed)'), row.fenceKind, caseCell(row), ...keys.map((key) => cell(row, key))]));
+}
+
 /** With `fences`, a column names the two completion signals each row is compared across. */
 function comparisonTable(rows: RowSummary[], keys: string[], fences = false): string {
   const reference = rows.find((row) => row.variant === REFERENCE_VARIANT);
   const others = rows.filter((row) => row.variant !== REFERENCE_VARIANT);
   const fenceCell = (row: RowSummary) => (row.fenceKind === reference?.fenceKind ? `same (${row.fenceKind})` : `${row.fenceKind} vs ${reference?.fenceKind ?? 'unknown'}`);
   const headers = ['Participant', ...(fences ? ['Fences'] : []), ...keys.map((key) => metricByKey(key).label)];
-  return table(headers, others.map((row) => [row.variant, ...(fences ? [fenceCell(row)] : []), ...keys.map((key) => verdictCell(row, key) || '—')]));
+  return table(headers, others.map((row) => [participantCell(row), ...(fences ? [fenceCell(row)] : []), ...keys.map((key) => verdictCell(row, key) || '—')]));
 }
 
 export function renderMarkdown(summary: Summary, meta: RunMeta): string {
@@ -251,7 +295,7 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
         ['Refresh interval', `${passport.page.refreshMs.toFixed(2)} ms`],
         ['Power', `${passport.power.source}, low power mode ${passport.power.lowPowerMode} (${passport.power.detail})`],
         ['Cross-origin isolated', String(passport.page.crossOriginIsolated)],
-        ['Runs', `${meta.options.runs} per row, motion ${meta.options.durationMs} ms, drag ${meta.options.dragDurationMs} ms, ${meta.options.completedFrames ?? 0} fenced frames per operation, ${meta.options.editSamples} edits`],
+        ['Runs', `${meta.options.runs} per row, motion ${meta.options.durationMs} ms, drag ${meta.options.dragDurationMs} ms, ${meta.options.fencedFrames} fenced frames per operation, ${meta.options.editSamples} edits`],
       ],
     ),
   );
@@ -314,7 +358,7 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
       }).join(' / ');
     lines.push(
       table(
-        ['Participant', 'Status', 'Samples', 'Highest 1-min load', 'Largest block diff (initial / zoomed)', 'Ink ratio (initial / zoomed)', 'Mean pixel diff (initial / zoomed)', 'Reasons'],
+        ['Participant', 'Status', 'Samples', 'Highest 1-min load', 'Largest block diff (initial / zoomed)', 'Ink ratio (initial / zoomed)', 'Mean pixel diff (initial / zoomed)', 'Reasons', 'Fidelity notes'],
         rows.map((row) => [
           row.variant,
           row.qualified ? 'qualified' : 'FAILED',
@@ -324,6 +368,7 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
           pixelCell(row, (diff) => diff.inkRatio.toFixed(4)),
           pixelCell(row, (diff) => diff.meanPixelDiff.toFixed(2)),
           row.failures.join('; ') || '',
+          row.notes.join('; '),
         ]),
       ),
     );
@@ -332,7 +377,7 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
     lines.push('');
     lines.push(FENCE_NOTE);
     lines.push('');
-    lines.push(metricTable(rows, ['load.mainThread', 'load.complete', 'load.presentedProxy']));
+    lines.push(metricTable(rows, ['load.mainThread', 'load.work', 'load.presentedProxy']));
     lines.push('');
     lines.push('### Motion: combined pan + zoom');
     lines.push('');
@@ -348,13 +393,11 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
     lines.push('');
     lines.push(MAIN_THREAD_NOTE);
     lines.push('');
-    lines.push('### Completed frames');
+    lines.push('### Work time');
     lines.push('');
-    lines.push(COMPLETED_NOTE);
+    lines.push(WORK_NOTE);
     lines.push('');
-    lines.push(
-      metricTable(rows, ['fence.idle', 'panZoom.completed.p50', 'panZoom.completed.p95', 'drag100.completed.p50', 'drag100.completed.p95', 'load.complete', 'edit.completed.p50']),
-    );
+    lines.push(workTable(rows, ['fence.idle', 'panZoom.work.p50', 'panZoom.work.p95', 'drag100.work.p50', 'drag100.work.p95', 'load.work', 'edit.work.p50']));
     lines.push('');
     lines.push('### Edits and memory');
     lines.push('');
@@ -374,10 +417,10 @@ export function renderMarkdown(summary: Summary, meta: RunMeta): string {
     );
     lines.push('');
     lines.push(
-      'Completed work. Where the fence kinds differ (Fences column), both values and the difference are shown and marked indicative, because the completion signals measure different things; no verdict is given.',
+      'Work time. Where the fence kinds differ (Fences column), both values and the difference are shown and marked indicative, because the completion signals measure different things; no verdict is given.',
     );
     lines.push('');
-    lines.push(comparisonTable(rows, ['fence.idle', 'load.complete', 'panZoom.completed.p50', 'panZoom.completed.p95', 'drag100.completed.p50', 'edit.completed.p50'], true));
+    lines.push(comparisonTable(rows, ['fence.idle', 'load.work', 'panZoom.work.p50', 'panZoom.work.p95', 'drag100.work.p50', 'edit.work.p50'], true));
   }
   lines.push('');
   return lines.join('\n');

@@ -155,7 +155,7 @@ async function main(): Promise<void> {
           scene: 'rects',
           run: 0,
           order: 0,
-          options: { durationMs: 500, dragDurationMs: 300, editSamples: 4, operations: ['panZoom', 'drag100'], completedFrames: 20 },
+          options: { durationMs: 500, dragDurationMs: 300, editSamples: 4, operations: ['panZoom', 'drag100'], fencedFrames: 20 },
         });
         const qualification = qualifySample(sample, manifest.rects.nodes);
         const fence = sample.result?.fence;

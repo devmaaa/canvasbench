@@ -74,18 +74,18 @@ creating the renderer (`create`), and measuring the refresh interval (median of
 14 rAF intervals). Then the page waits for the fence and garbage is collected
 through the DevTools protocol.
 
-**Load.** The timer starts inside an animation frame callback. It covers:
+**Load.** The timer starts inside an animation frame callback. Load is
+measured as a change like any other (see "Work time" below):
 
 - `load.mainThread`: the `load(scene)` call, plus the time of every
-  `requestAnimationFrame` callback the adapter runs before the next frame.
+  `requestAnimationFrame` callback the adapter runs before the fence.
   Adapters that draw in a rAF callback (Canvas 2D, Konva) and adapters that draw
   synchronously (Pixi) are therefore charged the same way.
-- `load.complete`: from the start to the end of the fence that follows the
-  first frame (see "Completed-frame time" below). Unavailable when the fence
-  kind is `none`.
-- `load.presentedProxy`: one more animation frame after that. This is a
-  proxy: it cannot observe physical scanout, or prove that the compositor
-  showed that frame.
+- `load.work`: load work time. Unavailable when the fence kind is `none`.
+- `load.presentedProxy`: from the start of `load` to one animation frame after
+  the end of its fence. This is a proxy: it cannot observe physical scanout, or
+  prove that the compositor showed that frame. It is shown in the Load table
+  only.
 
 **Idle fence cost.** Right after load, and again at the end of the sample,
 the harness runs one fence and then nine more with nothing new drawn or
@@ -111,22 +111,22 @@ least p of the samples at or below it). Missed frames are counted as
 `max(0, round(interval / refresh) − 1)` per interval. This is a scheduling
 proxy, not compositor frame telemetry.
 
-The second block is 60 fenced frames (`--completed-frames`). Each frame:
-start the timer, apply the mutation, wait for the adapter's frame, run the
-fence, stop the timer. The path phase advances by frame count, so the 60
-frames visit the same path positions as the free-running block, however long
-each frame takes. This gives completed-frame time p50/p95/p99 per run. The
-fenced frames are never mixed into the main-thread, interval or missed-frame
-statistics. The sample files also keep, per fenced frame, the fence time
-alone, the main-thread time, and the time from the frame's rAF timestamp to
-the end of the fence.
+The second block is 60 fenced frames (`--fenced-frames`), each measured as one
+change for work time (see "Work time" below), one after another. The path
+phase advances by frame count, so the 60 frames visit the same path positions
+as the free-running block, however long each frame takes. This gives work time
+p50/p95/p99 per run. The fenced frames are never mixed into the main-thread,
+interval or missed-frame statistics. The sample files keep every fenced frame:
+its case, work time, mutation, tracked callbacks, fence wait, main-thread time,
+frames waited, and the frame-quantised elapsed time (start of the change to the
+end of the fence, idle waiting included), which no table shows.
 
 **Edits.** Twelve single committed edits: node 0 moves between two x positions.
-Each edit is timed as mutation + adapter rAF callbacks (`edit.mainThread`),
-and from the edit call to the end of the fence that follows the next frame
-(`edit.completed`). The sample files also keep the old presented proxy (one
-frame after the fence). It is not shown in the summary: it is quantised to
-about two frame intervals for every participant, so it cannot separate them.
+Each edit is measured as a change, like a fenced motion frame: main-thread time
+(`edit.mainThread`, mutation plus adapter rAF callbacks) and work time
+(`edit.work`). The earlier edit presented proxy (one frame after the fence) is
+no longer recorded: it was quantised to about two frame intervals for every
+participant.
 
 **Memory.** Read after the run: `performance.memory.usedJSHeapSize` (precise
 with the flag above), and for WebGPU an estimate of buffer and base-level
@@ -135,7 +135,9 @@ canvas backing stores, WebGL resources and GPU-process memory are not
 observed. WebGL GPU bytes are reported as unavailable, not as zero.
 
 **Instrumentation.** `harness/instrument.ts` is installed before any adapter
-code loads. It wraps `requestAnimationFrame` to time callbacks. It wraps
+code loads. It wraps `requestAnimationFrame` to time callbacks, and
+`cancelAnimationFrame`, to know which callbacks a measured change scheduled
+and which of those are still pending (see "Work time"). It wraps
 `HTMLCanvasElement.prototype.getContext` to record every WebGL, WebGL2 and 2D
 context created on a canvas element, together with the `willReadFrequently`
 value the creating call passed (or that it passed none); the options are
@@ -162,37 +164,134 @@ records it.
   `willReadFrequently: true`. The call cannot return before the queued drawing
   of that canvas was rasterised.
 - `none`: no sound completion signal (kept for future participants such as DOM
-  or SVG). Completed times are reported as unavailable.
+  or SVG). Work times are reported as unavailable.
 
-### Completed-frame time: what each signal includes
+### Work time
 
-Completed-frame time is the latency until the work for a frame was finished,
-as far as the participant's completion signal can tell. It is not the time
-until the pixels were on the display: compositing and scanout come later and
-are not observed.
+Work time is how long the participant's work for one change (a fenced motion
+frame, the load, or an edit) took, from its start until its completion signal
+reported it finished, without idle waiting for the next animation frame. Code:
+`harness/work.ts`.
+
+**Which callbacks belong to the change.** The rAF wrapper marks a callback as
+*tracked* when it is scheduled while the change call runs, or by a tracked
+callback while it runs. A callback that an adapter re-schedules every frame
+from before the change is not tracked. PixiJS has one: its event system adds a
+listener to `Ticker.system`, which then requests a frame every frame (about
+0.01 ms each in the smoke run), although the adapter stops the application
+ticker. Counting every pending callback would have put Pixi in the callbacks
+case for every change, and the wait would never have ended.
+
+**The two cases.** Let the change call run from `t0` to `t1` (awaited if it
+returns a promise).
+
+- *callbacks*: the change left tracked callbacks pending. The harness requests
+  an animation frame after the change, so its own callback runs after the
+  tracked ones in the same frame. When no tracked callback is pending any more,
+  it runs the fence right there, inside that frame's animation-frame phase. Let
+  `c0` be the start of the first tracked callback and `f` the end of the
+  fence. Work time = `(t1 − t0) + (f − c0)`. The idle gap from `t1` to `c0` is
+  left out. If a tracked callback schedules another, the harness waits for
+  that frame too, and the gap between those frames is counted: the adapter
+  chose to spread its work over frames. After 10 frames with tracked callbacks
+  still pending, the sample fails. Neither Canvas 2D nor Konva chains
+  callbacks; both are in this case for every change.
+- *synchronous*: the change left no tracked callback pending. The harness runs
+  the fence right after the change, without waiting for a frame. Work time =
+  `f − t0`. Pixi (`app.render()` inside every change) is in this case for every
+  change.
+
+Each sample keeps, per change: the case, the work time, the parts
+(`mutationMs`, `callbacksMs` for tracked callbacks, `fenceWaitMs` for the fence
+call alone), main-thread time, the number of frames waited, and the elapsed
+time from `t0` to `f` with idle waiting included. The parts do not add up to
+the work time exactly: work time also contains untracked callbacks and browser
+work between the first tracked callback and the fence.
+
+**Consecutive changes never overlap.** Each change starts after the previous
+fence completed. After a change in the callbacks case, the next one starts at
+once, still inside that frame. After a synchronous change, the harness first
+waits for the next animation frame. Otherwise synchronous changes would run
+back to back in one task without the browser ever presenting a frame, and a
+WebGPU participant would draw each change into the same, never-presented
+canvas texture. This keeps one presented frame per change in both cases.
+
+**When Pixi has submitted its work.** In PixiJS 8.23.0, `app.render()` runs
+the renderer's `prerender`, `renderStart`, `render`, `renderEnd` and
+`postrender` runners synchronously (`rendering/renderers/shared/system/AbstractRenderer.mjs`).
+On WebGPU, `GpuEncoderSystem.postrender` ends the render pass and calls
+`device.queue.submit` (`rendering/renderers/gpu/GpuEncoderSystem.mjs`), so all
+of the frame's commands are submitted before `render()` returns, and
+`onSubmittedWorkDone` right after it covers them. With `antialias: true` the
+multisample resolve into the canvas texture is part of that render pass
+(`resolveTarget` in `GpuRenderTargetAdaptor.mjs`). On WebGL, Pixi issues GL
+calls during `render()` and never calls `flush()`; the commands sit in the
+context's command buffer until a flush. The fence calls `fenceSync` and then
+`flush()`, so it covers them. What it cannot cover on WebGL is the resolve of
+the multisampled default framebuffer (Pixi passes `antialias: true` to
+`getContext` when it renders without its own back buffer, the default), which Chrome does when it hands the drawing buffer to the
+compositor, after the change; that is the same in both cases and for every
+WebGL participant. Nothing in Pixi's render path waits for the end of the task
+or the frame (the only `requestAnimationFrame` callers in the library are
+`Ticker` and the resize plugin).
+
+**Where the definition is limited.**
+
+- The harness cannot see draw calls, only callbacks. An adapter that draws
+  synchronously inside the change *and* schedules a callback is in the
+  callbacks case. GPU work it submitted during the change can then run during
+  the idle gap that work time leaves out, so work time can understate it by up
+  to that overlap. No current participant does both.
+- An adapter that draws only from a loop it started earlier (a running ticker
+  that renders whatever changed) schedules nothing during the change, is put in
+  the synchronous case and is fenced before it drew. Its work time would be
+  wrong. No current participant does this; the adapter contract now says so.
+- In the callbacks case the fence runs inside the animation-frame phase,
+  before Chrome paints and composites that frame. For Canvas 2D the readback
+  forces rasterisation of what the callbacks drew, so that rasterisation is
+  inside work time. Compositing is not, in any case.
+- `c0` is the start of the first tracked callback, so untracked callbacks that
+  run before it in the same frame (Pixi's system ticker, which has no tracked
+  callbacks anyway) are not counted.
+- The idle fence cost is not subtracted. It is shown next to work time.
+
+**Sanity checks in the smoke run** (2 runs, 1 s paths, battery power, so the
+headless frame source ran at 30 Hz: every sample measured a refresh interval of
+33.33 ms):
+
+- On `stress`, Canvas 2D drag frames (zoom 1, the whole scene on screen) had a
+  work time of 58.2–58.5 ms: main thread 17.0–17.2 ms plus a fence wait of
+  41.2–41.6 ms, the rasterisation time `probe:canvas2d-fence` measured (41.0–41.6
+  ms). Pan+zoom frames read 48.1–48.3 ms with a 30.5–31.1 ms fence wait: at zoom
+  1.0–1.2 part of the scene is off screen and is not rasterised.
+- On `rects`, pan+zoom work p50 differed by participant: Canvas 2D 10.6 ms,
+  Pixi WebGL 6.6–7.4 ms, Pixi WebGPU 7.7–8.7 ms, Konva 18.7–18.8 ms. The
+  frame-quantised elapsed time was one frame interval for all callbacks-case
+  rows.
+- No change of any sample had a work time below its main-thread time (0 of
+  5,008).
+
+### Work time: what each signal includes
+
+Work time ends when the participant's completion signal says the work was
+finished. It is not the time until the pixels were on the display:
+compositing and scanout come later and are not observed.
 
 | Signal | Includes | Does not include |
 | --- | --- | --- |
 | `canvas2d-readback` | Rasterisation of every queued draw command in Chrome's GPU process, then a GPU-to-CPU copy of one pixel and the round trip back to the page. It is synchronous: the main thread waits. | Compositing the canvas into the page. |
 | `webgpu-submitted-work-done` | GPU execution of everything submitted to the queue, then the delivery of the promise resolution to the page. It is an asynchronous notification with its own delivery delay. | Presenting the canvas texture. |
-| `webgl2-fence-sync` | GPU execution of every command before the sync, then polling: one task per poll, so the result is rounded up to the next task. Asynchronous, with its own delivery delay. | Presenting the drawing buffer. |
+| `webgl2-fence-sync` | GPU execution of every command before the sync, then polling: one task per poll, so the result is rounded up to the next task. Asynchronous, with its own delivery delay. | Presenting the drawing buffer, and the resolve of a multisampled default framebuffer, which Chrome does at that point. |
 
 The idle fence cost (a fence with nothing new to wait for) shows each signal's
 own overhead. Measured on the test machine (smoke run, 2 runs): about
 0.3–0.4 ms for `canvas2d-readback`, 0.07–0.10 ms for
-`webgpu-submitted-work-done`, and 0.9–1.0 ms for `webgl2-fence-sync`.
+`webgpu-submitted-work-done`, and 0.7–1.0 ms for `webgl2-fence-sync`.
 
 Because the signals differ, the summary never gives a "lower"/"higher" verdict
 on a fence-dependent column across fence kinds. It shows both values and the
 difference, labelled as indicative, and names the two kinds. Rows with the same
 kind (Konva against the Canvas 2D reference) get normal verdicts.
-
-Completed-frame time includes the wait from the mutation to the adapter's
-next animation frame. When all work fits inside one frame, it is therefore
-close to one frame interval (16.7 ms here) for every participant, and does not
-separate them. Differences show once the work spills past the frame. The time
-from the frame's rAF timestamp to the end of the fence is kept in the sample
-files (`afterFrameStartMs`) but not shown in the summary yet.
 
 ### Canvas 2D: the readback fence
 
@@ -371,7 +470,9 @@ sample fails on:
   GPU raster path"; see "Is the canvas still on the GPU?").
 
 A failed row stays in every table, marked failed, with its reasons, and it is
-never used in a comparison.
+never used in a comparison. A row with a pixel-check fidelity note (see "Pixel
+check") qualifies; the note is shown in its qualification table and next to
+the participant in every comparison table.
 
 Power and load are recorded for every sample, not judged: the power source and
 low-power mode are read before each sample's page is opened, and the load
@@ -422,12 +523,14 @@ Measured on the test machine (Chrome 159, M4 Pro), `npm run pixels`
 
 The zoomed view shows a real difference that the initial view hid. Pixi
 converts curves into line segments when it builds a `Graphics` object's
-geometry, not for each frame. At 4 × the facets are visible: ring
-outlines become polygons, and the peak of a cubic segment is cut flat. That
-moves blocks by 11.5 on `mixed` and up to 19.1 on `paths` (5 blocks over 16),
-so both Pixi rows fail the pixel check on `paths`. The Canvas 2D reference and
-Konva draw curves at the device resolution of each frame. Whether Pixi's
-bezier smoothness setting would close the gap has not been tried.
+geometry, not for each frame, with a tolerance in the path's own units that
+does not depend on zoom (see `adapters/pixi/info.json`). At 4 × the segments
+are visible: ring outlines become polygons, and the peak of a cubic segment is
+cut flat. That moves blocks by 11.4–11.5 on `mixed` and up to 19.1 on `paths`
+(0.025 % of blocks over 16). The Canvas 2D reference and Konva draw curves at
+the device resolution of each frame. Pixi has a setting for this
+(`bezierSmoothness`, default 0.5); the adapter keeps the default, as it keeps
+every default the documentation does not recommend changing for performance.
 
 The first version of the Pixi adapter missed the inner contour's stroke on
 stroked rings. On `paths`, that produced a largest block difference of 99.7,
@@ -436,36 +539,67 @@ in that run looked fine (ink ratio 0.9989, mean pixel difference 0.37 on
 WebGPU and 0.85 on WebGL). The
 adapter now strokes a separate path (see `adapters/pixi/info.json`).
 
-**Proposed threshold** (`runner/qualify.ts`, the same for both views): no block
-may differ by more than 16, and the ink ratio must stay within 0.99–1.01.
+**Limits** (`runner/qualify.ts`). Both views fail a row when the ink ratio
+leaves 0.99–1.01. For the block difference:
 
-- In the initial view, correct rows peak at a block difference of 4.3. In the
-  zoomed view, rows without curve flattening peak at 2.5 (Pixi on `stress`) and
-  2.2 (Konva on `paths`). The missing stroke above scored 99.7.
+- **initial view**: a single limit. A block difference above 16 fails the row.
+- **zoomed view**: two levels. A block difference above 24, the missing-object
+  limit, fails the row. A block difference above 16 but not above 24 is a
+  **fidelity note**: the row qualifies, and the note, with its number and view
+  ("zoomed view (4×): largest block difference 19.1, above 16, within the
+  missing-object limit 24"), is shown in the qualification table and next to
+  the participant in the comparison tables. The generated text gives only the
+  numbers; the cause, where known, is in the adapter's `info.json`.
+
+Why 16 for the initial view:
+
+- Correct rows peak at a block difference of 4.3. The missing stroke above
+  scored 99.7.
 - One missing `rects` object covers about 22 × 12 device pixels in the initial
   view. Even when it straddles four blocks, one block holds at least 66 of those
   pixels. Every palette colour differs from the background by at least 134 in
   some channel, so that block mean moves by at least 34.
-- In the zoomed view, a `stress` object covers about 20 × 20 device pixels.
-  Wherever it falls on the block grid, one block holds at least 10 × 10 of
-  them, so one missing object moves that block by at least about 52.
-  `runner/qualify.test.ts` checks both cases on synthetic images, and that the
-  same object at 1 × stays below the limit.
 - Correct rows stay within 0.51 % of the reference ink in both views. The ink
   range catches blank or largely partial frames.
 
-The limit was not changed for the zoomed view: 16 sits between the correct
-rows (2.5 at most) and a missing object (52 or more), and the only rows above
-it are the visible curve flattening described above. Raising it to about 20
-would let Pixi pass `paths` again; that would be a decision to accept faceted
-curves at 4 ×, not a measurement correction, so it is left to review.
+Why 24 for the zoomed view, from `npm run probe:missing-object`
+(`results/apple-m4-pro-12c-24gb-macos-27/probes/missing-object-2026-12-18/`).
+The probe draws the zoomed view as the Canvas 2D adapter does, then once more
+for every object that lies wholly inside the view (every 5th on `stress`),
+leaving out that one object, and records the largest block difference that
+causes:
+
+| Scene | Objects wholly in view | Measured | Smallest | 1st percentile | 5th percentile | Median |
+| --- | --- | --- | --- | --- | --- | --- |
+| rects | 650 | 650 | 134.0 | 134.0 | 134.0 | 160.0 |
+| mixed | 643 | 643 | 127.8 | 134.0 | 134.0 | 171.5 |
+| paths | 142 | 142 | 0.0 (31.1 excluding 3) | 0.0 | 63.0 | 156.0 |
+| stress | 6,528 | 1,306 | 59.3 | 67.3 | 79.8 | 123.8 |
+
+On `paths`, three objects (1122, 1169, 1173) change no pixel at all when left
+out: each lies on top of the larger object 1119, which is drawn earlier in the
+same colour. No pixel check can see such an object, and none needs to. The
+next smallest is 31.1, object 1369: a stroke-only outline 0.67 world px wide
+(about 5 device pixels at 4 ×), then 46.0. On the other side, the largest
+block difference of a row that draws every object is 19.1 (Pixi on `paths`).
+24 sits between the two, about 5 above 19.1 and 7 below 31.1. A limit of 32
+would have let a missing outline like object 1369 pass.
+
+`runner/qualify.test.ts` checks the two levels, that a `stress` object at 4 ×
+fails wherever it falls on the block grid, and that the same object at 1 ×
+stays below the initial-view limit.
+
+The gap between 19.1 and 31.1 is narrow. A participant whose curves deviate
+more, or a scene with thinner outlines, could close it; the probe has to be
+rerun when the scenes change.
 
 Detection limits: in the initial view of `stress`, an object is about 5 × 5
 device pixels, so one missing object moves its block mean by at most about 14,
 below the limit; there, only a loss of more than about 1 % of all objects is
 caught, through the ink ratio. The zoomed view catches a single missing
 object, but only inside its region, which holds about 7 % of the `stress`
-objects. Both views are still images: neither checks motion frames.
+objects. A missing object that is drawn over a same-coloured area is invisible
+in both views. Both views are still images: neither checks motion frames.
 
 ## Machine passport
 
@@ -493,25 +627,27 @@ CPU model, core count, memory and OS major version.
 
 ## What these numbers do not cover
 
-- **Physical display.** Nothing here observes scanout or compositing.
-  Completed-frame time ends when the participant's completion signal says the
-  work is done; the load presented proxy is "the fence, then one animation
-  frame", which is frame-quantised.
+- **Physical display.** Nothing here observes scanout or compositing. Work
+  time ends when the participant's completion signal says the work is done;
+  the load presented proxy is "the fence, then one animation frame", which is
+  frame-quantised.
 - **Main-thread time is not the cost of a frame.** It covers JavaScript on
   the main thread (mutation and adapter rAF callbacks). It does not cover GPU
   execution, Chrome's rasterisation of Canvas 2D drawing in the GPU process, or
   compositing. For Canvas 2D in particular, it is the time to record drawing
-  commands, not to rasterise them. The completed-frame table and the frame
+  commands, not to rasterise them. The work-time table and the frame
   intervals and missed frames of the free-running block are where that hidden
   cost shows.
-- **Completed frames differ in kind.** The three completion signals include
-  different overheads (see "Completed-frame time: what each signal includes"),
-  so values across fence kinds are indicative. Completed-frame time also
-  includes the wait until the adapter's frame, so it is close to one frame
-  interval for every participant whose work fits in a frame.
+- **Work times differ in kind.** The three completion signals include
+  different overheads (see "Work time: what each signal includes"), so values
+  across fence kinds are indicative. Work time also depends on the adapter
+  doing its drawing inside the change or in callbacks the change scheduled
+  (see "Where the definition is limited").
 - **Headless frame timing.** In headless mode, Chrome produces frames at its
-  own 60 Hz, not at the display's refresh rate. Missed-frame counts are
-  relative to that.
+  own rate, not at the display's refresh rate: 60 Hz on mains power, and
+  30 Hz on battery power on the test machine (refresh interval 33.33 ms in
+  every sample of a battery smoke run). Missed-frame counts are relative to
+  the measured interval.
 - **Shared GPU process.** Samples share one browser process, so shader and
   pipeline caches persist between samples of one result set.
 - **Memory scope.** See the sample protocol: JS heap and a WebGPU creation-size

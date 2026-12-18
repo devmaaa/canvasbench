@@ -8,7 +8,8 @@ import { callbackTime, nextFrame, observed, readMemory, resetCallbacks } from '.
 import { checkFenceTargets, describeCanvas2d, fence, idleFenceCost } from './fence.ts';
 import { median, missedFrames, percentiles } from './stats.ts';
 import { BACKGROUND, VIEWPORT, ZOOMED_VIEW } from './constants.ts';
-import type { CompletedFrames, EditResult, LoadResult, Operation, OperationResult, RunOptions, RunResult, ScreenshotView, StartInfo } from './results.ts';
+import type { LoadResult, Operation, OperationResult, RunOptions, RunResult, ScreenshotView, StartInfo, WorkSample, WorkSeries } from './results.ts';
+import { measureWork, summariseWork } from './work.ts';
 
 /** The combined and isolated camera paths complete one sine period in this time. */
 const PATH_PERIOD_MS = 5000;
@@ -93,17 +94,11 @@ export async function start(participant: string, backend: Backend, sceneName: st
 
 async function measureLoad(target: Adapter, data: Scene): Promise<LoadResult> {
   await nextFrame();
-  resetCallbacks();
-  const begin = performance.now();
-  await target.load(data);
-  const syncMs = performance.now() - begin;
-  await nextFrame();
-  const callbackMs = callbackTime();
-  const fenced = await fence(target.fenceKind);
-  const completeMs = fenced ? performance.now() - begin : null;
+  const { sample, begin } = await measureWork(() => target.load(data), target.fenceKind);
   await nextFrame();
   const presentedProxyMs = performance.now() - begin;
-  return { syncMs, callbackMs, mainThreadMs: syncMs + callbackMs, completeMs, presentedProxyMs };
+  const callbackMs = sample.mainThreadMs - sample.mutationMs;
+  return { syncMs: sample.mutationMs, callbackMs, mainThreadMs: sample.mainThreadMs, work: sample, presentedProxyMs };
 }
 
 function cameraAt(operation: Operation, base: Camera, phase: number): Camera {
@@ -159,7 +154,7 @@ async function measureOperation(target: Adapter, data: Scene, operation: Operati
     interval.push(frame - previousFrame);
     previousFrame = frame;
   }
-  // These frames are deliberately not fenced one by one (see measureCompletedFrames);
+  // These frames are deliberately not fenced one by one (see measureWorkFrames);
   // this fence only keeps the next measurement from inheriting queued work.
   await fence(target.fenceKind);
   const elapsedMs = performance.now() - origin;
@@ -174,78 +169,49 @@ async function measureOperation(target: Adapter, data: Scene, operation: Operati
     missedPercent: (missed / (mainThread.length + missed)) * 100,
     elapsedMs,
     raw: { mainThread, mutation, callback, interval },
-    completed: null,
+    work: null,
   };
 }
 
 /**
- * The same operation as a block of `frames` fenced frames. The path phase
- * advances by frame count, not by time, so the block visits the same path
- * positions as the unfenced run of `durationMs` however long each frame takes.
+ * Measures `count` changes one after another, never overlapping: each starts
+ * after the previous fence completed. A change that ended inside a frame (the
+ * callbacks case) is followed directly by the next. After a synchronous change
+ * the harness waits for the next frame first, so the browser presents every
+ * frame and the next change does not draw into the same unpresented canvas.
  */
-async function measureCompletedFrames(target: Adapter, data: Scene, operation: Operation, durationMs: number, frames: number): Promise<CompletedFrames | null> {
-  if (frames <= 0 || target.fenceKind === 'none') return null;
-  await freshStart(target, data, operation);
-  const completed: number[] = [];
-  const fenceTimes: number[] = [];
-  const mainThread: number[] = [];
-  const afterFrameStart: number[] = [];
-  for (let i = 0; i < frames; i++) {
-    const phase = ((i / frames) * (durationMs / PATH_PERIOD_MS)) * 2 * Math.PI;
-    resetCallbacks();
-    const begin = performance.now();
-    mutate(target, data, operation, phase);
-    const mutationMs = performance.now() - begin;
-    const frameStart = await nextFrame();
-    const callbackMs = callbackTime();
-    const fenceBegin = performance.now();
-    await fence(target.fenceKind);
-    const end = performance.now();
-    completed.push(end - begin);
-    fenceTimes.push(end - fenceBegin);
-    mainThread.push(mutationMs + callbackMs);
-    afterFrameStart.push(end - frameStart);
+async function measureChanges(target: Adapter, count: number, change: (index: number) => void): Promise<WorkSeries> {
+  const samples: WorkSample[] = [];
+  let insideFrame = false;
+  for (let i = 0; i < count; i++) {
+    if (!insideFrame) await nextFrame();
+    const { sample } = await measureWork(() => change(i), target.fenceKind);
+    samples.push(sample);
+    insideFrame = sample.case === 'callbacks';
   }
-  return {
-    completedMs: percentiles(completed),
-    fenceMs: percentiles(fenceTimes),
-    mainThreadMs: percentiles(mainThread),
-    afterFrameStartMs: percentiles(afterFrameStart),
-    frames,
-    raw: { completed, fence: fenceTimes, mainThread, afterFrameStart },
-  };
+  return summariseWork(samples);
 }
 
-async function measureEdits(target: Adapter, data: Scene, samples: number): Promise<EditResult> {
+/**
+ * The same operation as a block of `frames` fenced frames, for work time. The
+ * path phase advances by frame count, not by time, so the block visits the same
+ * path positions as the unfenced run of `durationMs` however long each frame takes.
+ */
+async function measureWorkFrames(target: Adapter, data: Scene, operation: Operation, durationMs: number, frames: number): Promise<WorkSeries | null> {
+  if (frames <= 0) return null;
+  await freshStart(target, data, operation);
+  return measureChanges(target, frames, (i) => mutate(target, data, operation, ((i / frames) * (durationMs / PATH_PERIOD_MS)) * 2 * Math.PI));
+}
+
+async function measureEdits(target: Adapter, data: Scene, samples: number): Promise<WorkSeries> {
   target.select(0);
   target.setCamera(data.camera);
   await nextFrame();
   await nextFrame();
   await fence(target.fenceKind);
-  const mainThread: number[] = [];
-  const completed: number[] = [];
-  const presentedProxy: number[] = [];
   const firstX = data.nodes[0].x;
-  for (let i = 0; i < samples; i++) {
-    await nextFrame();
-    resetCallbacks();
-    const begin = performance.now();
-    // Alternate between two positions so every edit changes the scene.
-    target.edit(0, firstX + (i % 2 ? 1 : 2));
-    const mutationMs = performance.now() - begin;
-    await nextFrame();
-    const callbackMs = callbackTime();
-    if (await fence(target.fenceKind)) completed.push(performance.now() - begin);
-    await nextFrame();
-    presentedProxy.push(performance.now() - begin);
-    mainThread.push(mutationMs + callbackMs);
-  }
-  return {
-    mainThreadMs: percentiles(mainThread),
-    completedMs: completed.length ? percentiles(completed) : null,
-    presentedProxyMs: percentiles(presentedProxy),
-    raw: { mainThread, completed, presentedProxy },
-  };
+  // Alternate between two positions so every edit changes the scene.
+  return measureChanges(target, samples, (i) => target.edit(0, firstX + (i % 2 ? 1 : 2)));
 }
 
 export async function run(options: RunOptions): Promise<RunResult> {
@@ -259,7 +225,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
   for (const operation of options.operations) {
     const duration = operation.startsWith('drag') ? options.dragDurationMs : options.durationMs;
     const result = await measureOperation(target, data, operation, duration);
-    result.completed = await measureCompletedFrames(target, data, operation, duration, options.completedFrames);
+    result.work = await measureWorkFrames(target, data, operation, duration, options.fencedFrames);
     operations[operation] = result;
   }
   const edits = await measureEdits(target, data, options.editSamples);

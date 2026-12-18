@@ -75,7 +75,7 @@ Useful options (`npm run bench -- --name=value`):
 | `--duration` | 5000 | ms of each camera path |
 | `--drag-duration` | 1000 | ms of each drag path |
 | `--edits` | 12 | single edits per sample |
-| `--completed-frames` | 60 | fenced frames per motion operation, in a block of their own (0 turns them off) |
+| `--fenced-frames` | 60 | fenced frames per motion operation, in a block of their own, for work time (0 turns them off) |
 | `--operations` | all | `panZoom,pan,zoom,drag1,drag100` |
 | `--label` | today's date | name of the result folder |
 | `--out` | `results/<machine>/<label>` | result folder |
@@ -89,6 +89,7 @@ Other commands:
 - `npm run summarize -- <result folder>`: rebuild `summary.json` and `summary.md` from the raw files.
 - `npm run probe:canvas2d-fence`: does a 1×1 readback wait for Canvas 2D rasterisation (see METHODOLOGY.md).
 - `npm run probe:canvas2d-gpu-path`: does the idle readback tell a GPU-rasterised canvas from a CPU one; the evidence behind the per-sample check.
+- `npm run probe:missing-object`: how much one missing object changes the zoomed pixel-check view; the evidence behind its missing-object limit.
 - `npm run typecheck` and `npm test`.
 
 ## Reading the results
@@ -108,20 +109,32 @@ the table shows the median of those across runs.
   mutation plus the adapter's animation-frame callbacks. They exclude GPU work
   and, for Canvas 2D, rasterisation, which Chrome does later in its GPU process.
   Frame interval and missed frames show when that hidden work delays frames.
-- **Completed** columns run until the participant's completion signal (its
-  "fence") reports the work finished: a 1×1 readback for Canvas 2D,
-  `onSubmittedWorkDone` for WebGPU, a fence sync for WebGL2. They come from a
-  separate block of fenced frames. This is latency to "work finished", not to
-  pixels on the display. The idle fence cost column shows what each signal
-  costs on its own.
+- **Work** columns are how long the participant was busy with one change (a
+  frame of motion, the load or an edit) until its completion signal (its
+  "fence") reported the work finished: a 1×1 readback for Canvas 2D,
+  `onSubmittedWorkDone` for WebGPU, a fence sync for WebGL2. Idle waiting for
+  the next animation frame is left out, so work that fits in one frame is not
+  rounded up to a frame interval. There are two cases, named in the Case
+  column. If the change scheduled `requestAnimationFrame` callbacks
+  ("callbacks": Canvas 2D, Konva), work time is the change itself plus the time
+  from the start of the first of those callbacks to the end of a fence run as
+  soon as they return. If it scheduled none ("synchronous": Pixi, which renders
+  inside the call), it is the time from the start of the change to the end of
+  a fence run right after it. Work time includes GPU execution and Canvas 2D
+  rasterisation as far as the fence waits for them, and the fence's own cost;
+  it does not include compositing or display. The idle fence cost column shows
+  what each signal costs on its own. The motion values come from a separate
+  block of fenced frames.
 
 The comparison tables state, for each participant, whether its median is
 lower or higher than the Canvas 2D reference. A difference smaller than the
-noise threshold is reported as "not distinguishable". Completed columns of
+noise threshold is reported as "not distinguishable". Work columns of
 rows with different fence kinds show both values and the difference, marked
 indicative, without a verdict. Missed frames show both values without a
 verdict. A row that failed qualification stays in the tables, marked failed,
-with its reasons. If any sample ran on battery power or in low-power mode,
+with its reasons. A row with a pixel-check fidelity note (a difference too
+small to be a missing object, but larger than the usual limit) qualifies; the
+note and its number are shown next to the participant. If any sample ran on battery power or in low-power mode,
 the summary starts with a warning.
 
 ## Adding a participant
@@ -138,7 +151,12 @@ the summary starts with a warning.
 4. Add the library with an exact version: `npm install --save-exact <package>@<version>`.
 5. Run `npm run build`, then `npm run pixels -- --participants=<name>`. The
    participant must pass the pixel check on every scene, in both views, before
-   its timings mean anything.
+   its timings mean anything. A fidelity note does not fail it, but it is
+   published next to every timing of that participant.
+6. Work time needs the adapter to do its drawing inside the change call, or in
+   `requestAnimationFrame` callbacks it schedules during that call. An adapter
+   that draws from a loop it started earlier would be fenced before it drew;
+   see METHODOLOGY.md ("Work time").
 
 The rule for every adapter: use the library defaults, plus only what that
 library's own documentation recommends for performance. If a usage is not

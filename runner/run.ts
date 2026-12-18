@@ -5,7 +5,7 @@
 //   --duration=5000                      ms of each camera path
 //   --drag-duration=1000                 ms of each drag path
 //   --edits=12                           single edits per sample
-//   --completed-frames=60                fenced frames per motion operation, in their own block (0: none)
+//   --fenced-frames=60                   fenced frames per motion operation, in their own block, for work time (0: none)
 //   --operations=panZoom,pan,zoom,drag1,drag100
 //   --label=<name>                       result folder suffix (default: today's date)
 //   --out=<dir>                          result folder (default: results/<machine>/<label>)
@@ -33,9 +33,10 @@ import { writeSummary } from './summary.ts';
 
 const PROTOCOL =
   'Per sample: fresh browser context; scene JSON fetched and parsed, adapter created and refresh measured before timing. ' +
-  'Load main thread = load() plus adapter rAF callbacks until the first frame; load complete = end of the fence after that frame; presented proxy = one more rAF. ' +
-  'Motion paths: per frame, synchronous mutation plus adapter rAF callback time (main thread), frames not fenced; then a separate block of fenced frames ' +
-  '(mutation, adapter frame, fence) for completed-frame time. Edits: committed single-node move; main thread, and completed = edit call to end of fence. ' +
+  'Work time of a change (load, motion frame, edit): if the change scheduled adapter rAF callbacks, the change plus the time from the start of the first such callback to the end of the fence run right after them; ' +
+  'otherwise the change to the end of a fence run right after it. Idle frame waiting is excluded. Load presented proxy = start of load to one rAF after its fence. ' +
+  'Motion paths: per frame, synchronous mutation plus adapter rAF callback time (main thread), frames not fenced; then a separate block of fenced frames for work time. ' +
+  'Edits: committed single-node move, main thread and work time. ' +
   'Idle fence cost measured after load and at the end. Variants interleaved; order reversed on odd runs.';
 
 function sampleFileName(scene: string, variant: string, run: number): string {
@@ -61,7 +62,7 @@ async function main(): Promise<void> {
     dragDurationMs: Number(args['drag-duration'] ?? 1000),
     editSamples: Number(args.edits ?? 12),
     operations,
-    completedFrames: Number(args['completed-frames'] ?? 60),
+    fencedFrames: Number(args['fenced-frames'] ?? 60),
   };
   const headed = args.headed === 'true';
 
@@ -122,7 +123,7 @@ async function main(): Promise<void> {
               dragDurationMs: options.dragDurationMs,
               editSamples: options.editSamples,
               operations,
-              completedFrames: options.completedFrames,
+              fencedFrames: options.fencedFrames,
             },
           });
           writeFileSync(join(directory, 'samples', sampleFileName(scene, variant, run)), JSON.stringify(sample) + '\n');
@@ -131,7 +132,7 @@ async function main(): Promise<void> {
           console.log(
             `run ${run} ${scene} ${variant}: load main thread ${result?.load.mainThreadMs.toFixed(1) ?? '—'} ms, ` +
               `pan+zoom main thread p50 ${result?.operations.panZoom?.mainThreadMs.p50.toFixed(2) ?? '—'} ms, ` +
-              `completed p50 ${result?.operations.panZoom?.completed?.completedMs.p50.toFixed(2) ?? '—'} ms — ${status}`,
+              `work p50 ${result?.operations.panZoom?.work?.workMs?.p50.toFixed(2) ?? '—'} ms — ${status}`,
           );
         }
       }

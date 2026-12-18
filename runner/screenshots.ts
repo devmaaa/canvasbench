@@ -72,7 +72,8 @@ export async function checkPixels(browser: Browser, baseUrl: string, variants: s
         if (variants.includes(variant)) {
           records.push({ scene, view, variant, file, errors: shot.errors, diff, qualification });
         }
-        process.stdout.write(`pixels ${scene} ${view} ${variant}: ${qualification.passed ? 'pass' : 'FAIL ' + qualification.failures.join('; ')}\n`);
+        const notes = qualification.notes.length ? ` (fidelity note: ${qualification.notes.join('; ')})` : '';
+        process.stdout.write(`pixels ${scene} ${view} ${variant}: ${qualification.passed ? 'pass' : 'FAIL ' + qualification.failures.join('; ')}${notes}\n`);
       }
     }
   }

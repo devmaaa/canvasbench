@@ -30,41 +30,60 @@ export interface StartInfo {
   scripts: string[];
 }
 
+/**
+ * Which way a change was finished (harness/work.ts):
+ * - callbacks: the change scheduled adapter requestAnimationFrame callbacks; the
+ *   harness waited for them and fenced right after they returned, in the same frame;
+ * - synchronous: the change scheduled none; the harness fenced right after it.
+ */
+export type WorkCase = 'callbacks' | 'synchronous';
+
+/** One change (a load, a motion frame or an edit), measured to the end of the fence. */
+export interface WorkSample {
+  case: WorkCase;
+  /**
+   * Work time. callbacks: mutationMs plus the time from the start of the first
+   * tracked callback to the end of the fence. synchronous: from the start of the
+   * change to the end of the fence. Idle waiting for the frame is not included.
+   * Null when the fence kind is 'none'.
+   */
+  workMs: number | null;
+  /** The change call itself (load, setCamera, drag or edit), awaited if it is async. */
+  mutationMs: number;
+  /** Tracked callbacks: those the change scheduled, and those they scheduled. */
+  callbacksMs: number;
+  /** The fence call alone. Null when the fence kind is 'none'. */
+  fenceWaitMs: number | null;
+  /** mutationMs plus every adapter callback that ran before the fence, tracked or not. */
+  mainThreadMs: number;
+  /** From the start of the change to the end of the fence, idle frame waiting included (frame-quantised). Null for 'none'. */
+  elapsedMs: number | null;
+  /** Animation frames waited for tracked callbacks; 0 in the synchronous case. */
+  callbackFrames: number;
+}
+
+/** Many changes of one kind. Raw per-change values are in `samples`. */
+export interface WorkSeries {
+  /** Null when the fence kind is 'none'. */
+  workMs: Percentiles | null;
+  fenceWaitMs: Percentiles | null;
+  mainThreadMs: Percentiles;
+  /** How many changes were finished each way. */
+  cases: Record<WorkCase, number>;
+  samples: WorkSample[];
+}
+
 export interface LoadResult {
   /** The load() call itself, including awaiting it if it is async. */
   syncMs: number;
-  /** Adapter requestAnimationFrame callbacks until the first frame. */
+  /** Adapter requestAnimationFrame callbacks that ran before the fence. */
   callbackMs: number;
   /** syncMs + callbackMs: main-thread time. */
   mainThreadMs: number;
-  /** Load complete: from the start of load() to the end of the fence after the first frame. Null when the fence kind is 'none'. */
-  completeMs: number | null;
-  /** One more animation frame after that: the presented proxy. */
+  /** Load work time and its parts, measured like every other change (harness/work.ts). */
+  work: WorkSample;
+  /** From the start of load() to one animation frame after the end of the fence: the presented proxy. */
   presentedProxyMs: number;
-}
-
-/**
- * A separate block of fenced frames. Each frame: start timer, mutation, wait
- * for the adapter's frame, fence, stop timer. Never mixed into the unfenced statistics.
- */
-export interface CompletedFrames {
-  /** Per frame: from the mutation to the end of the fence. */
-  completedMs: Percentiles;
-  /** Per frame: the fence alone. */
-  fenceMs: Percentiles;
-  /** Per frame: mutation plus adapter rAF callbacks, inside the fenced block. */
-  mainThreadMs: Percentiles;
-  /**
-   * Per frame: end of the fence minus the rAF timestamp of the adapter's frame.
-   * completedMs includes the wait from the mutation to that frame, which makes it
-   * frame-quantised when the work fits in one frame; this value is not. The rAF
-   * timestamp is the frame's start time, which can precede the mutation when the
-   * main thread is late, so on overloaded frames this can exceed completedMs.
-   * Kept in the sample files only; not in the summary.
-   */
-  afterFrameStartMs: Percentiles;
-  frames: number;
-  raw: { completed: number[]; fence: number[]; mainThread: number[]; afterFrameStart: number[] };
 }
 
 export interface OperationResult {
@@ -79,20 +98,11 @@ export interface OperationResult {
   missedPercent: number;
   elapsedMs: number;
   raw: { mainThread: number[]; mutation: number[]; callback: number[]; interval: number[] };
-  /** Null when the fence kind is 'none' or no fenced frames were requested. */
-  completed: CompletedFrames | null;
-}
-
-export interface EditResult {
-  mainThreadMs: Percentiles;
-  /** From the edit call to the end of the fence after the next frame. Null when the fence kind is 'none'. */
-  completedMs: Percentiles | null;
   /**
-   * One frame after that. Frame-quantised (about two frame intervals for every
-   * participant), so it is kept here but not shown in the summary.
+   * A separate block of fenced frames, never mixed into the free-running values
+   * above. Null when no fenced frames were requested.
    */
-  presentedProxyMs: Percentiles;
-  raw: { mainThread: number[]; completed: number[]; presentedProxy: number[] };
+  work: WorkSeries | null;
 }
 
 /** What the completion signal costs on its own, and what it reads. */
@@ -107,7 +117,8 @@ export interface FenceReport {
 export interface RunResult {
   load: LoadResult;
   operations: Partial<Record<Operation, OperationResult>>;
-  edits: EditResult;
+  /** Single committed edits, each measured as a change. */
+  edits: WorkSeries;
   fence: FenceReport;
   memory: MemoryReading & { adapter: Record<string, number> };
   errors: string[];
@@ -119,5 +130,5 @@ export interface RunOptions {
   editSamples: number;
   operations: Operation[];
   /** Fenced frames per motion operation, in a block of their own. 0 turns them off. */
-  completedFrames: number;
+  fencedFrames: number;
 }

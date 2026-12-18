@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { comparePixels, type RgbaImage } from './pixel-diff.ts';
-import { PIXEL_THRESHOLD, READBACK_GPU_PATH_MIN_IDLE_MS, qualifyPixels, qualifySample } from './qualify.ts';
+import { comparePixels, type PixelDiff, type RgbaImage } from './pixel-diff.ts';
+import { PIXEL_THRESHOLD, PIXEL_THRESHOLDS, READBACK_GPU_PATH_MIN_IDLE_MS, qualifyPixels, qualifySample } from './qualify.ts';
 import type { SampleRecord } from './sample.ts';
 
 const BACKGROUND = '#1f2126';
@@ -114,6 +114,48 @@ test('one missing stress object is below the limit at 1×, caught at 4×', () =>
 test('thresholds are ordered sensibly', () => {
   assert.ok(PIXEL_THRESHOLD.inkRatioMin < 1 && PIXEL_THRESHOLD.inkRatioMax > 1);
   assert.ok(PIXEL_THRESHOLD.maxBlockDiff > 4 && PIXEL_THRESHOLD.maxBlockDiff < 32);
+  assert.equal(PIXEL_THRESHOLDS.initial.missingObjectBlockDiff, PIXEL_THRESHOLDS.initial.maxBlockDiff, 'the initial view has a single limit');
+  // Measured (METHODOLOGY.md): rows that draw every object peak at 19.1 zoomed; one missing object moves a block by at least 31.1.
+  const zoomed = PIXEL_THRESHOLDS.zoomed;
+  assert.ok(zoomed.maxBlockDiff < 19.1 && zoomed.missingObjectBlockDiff > 19.1 && zoomed.missingObjectBlockDiff < 31.1);
+});
+
+/** A comparison result that differs from the reference only in its largest block difference. */
+function diffWithBlock(maxBlockDiff: number): PixelDiff {
+  return {
+    width: 2880,
+    height: 1800,
+    meanPixelDiff: 0.3,
+    pixelsOver16: 0.005,
+    pixelsOver64: 0.001,
+    maxBlockDiff,
+    blocksOver8: 0.001,
+    blocksOver16: maxBlockDiff > 16 ? 0.0002 : 0,
+    blocksOver32: maxBlockDiff > 32 ? 0.0001 : 0,
+    inkRatio: 0.999,
+    referenceInkPixels: 1_000_000,
+    candidateInkPixels: 999_000,
+  };
+}
+
+test('zoomed view: a difference between the two limits is a fidelity note, not a failure', () => {
+  const noted = qualifyPixels(diffWithBlock(19.1), false, [], 'zoomed');
+  assert.equal(noted.passed, true);
+  assert.deepEqual(noted.failures, []);
+  assert.equal(noted.notes.length, 1);
+  assert.match(noted.notes[0], /zoomed view \(4×\): largest block difference 19\.1/);
+  const clean = qualifyPixels(diffWithBlock(2.5), false, [], 'zoomed');
+  assert.deepEqual(clean, { passed: true, failures: [], notes: [] });
+  const missing = qualifyPixels(diffWithBlock(31.1), false, [], 'zoomed');
+  assert.equal(missing.passed, false);
+  assert.deepEqual(missing.notes, []);
+  assert.match(missing.failures.join(), /a block differs by 31\.1/);
+});
+
+test('initial view: the single limit fails anything above 16', () => {
+  const result = qualifyPixels(diffWithBlock(19.1), false, [], 'initial');
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.notes, []);
 });
 
 test('reference passes when it drew something, fails when blank', () => {
@@ -125,6 +167,7 @@ test('reference passes when it drew something, fails when blank', () => {
 });
 
 const EMPTY = { p50: 0, p95: 0, p99: 0, min: 0, max: 0, count: 0 };
+const WORK = { case: 'synchronous', workMs: 2, mutationMs: 1, callbacksMs: 0, fenceWaitMs: 1, mainThreadMs: 1, elapsedMs: 2, callbackFrames: 0 } as const;
 
 function sample(overrides: Partial<SampleRecord> = {}): SampleRecord {
   return {
@@ -149,9 +192,9 @@ function sample(overrides: Partial<SampleRecord> = {}): SampleRecord {
       scripts: ['/assets/index-a.js', '/assets/adapter-pixi-b.js', '/assets/WebGLRenderer-c.js'],
     },
     result: {
-      load: { syncMs: 1, callbackMs: 0, mainThreadMs: 1, completeMs: 2, presentedProxyMs: 3 },
+      load: { syncMs: 1, callbackMs: 0, mainThreadMs: 1, work: WORK, presentedProxyMs: 3 },
       operations: {},
-      edits: { mainThreadMs: EMPTY, completedMs: EMPTY, presentedProxyMs: EMPTY, raw: { mainThread: [], completed: [], presentedProxy: [] } },
+      edits: { workMs: EMPTY, fenceWaitMs: EMPTY, mainThreadMs: EMPTY, cases: { callbacks: 0, synchronous: 0 }, samples: [] },
       fence: { kind: 'webgl2-fence-sync', idleMs: { afterLoad: [0.05], atEnd: [0.05] }, canvas2d: [] },
       memory: { jsHeapBytes: 1, gpuEstimatedBytes: null, adapter: {} },
       errors: [],
@@ -167,7 +210,7 @@ function sample(overrides: Partial<SampleRecord> = {}): SampleRecord {
 }
 
 test('a clean sample qualifies', () => {
-  assert.deepEqual(qualifySample(sample(), 10000), { passed: true, failures: [] });
+  assert.deepEqual(qualifySample(sample(), 10000), { passed: true, failures: [], notes: [] });
 });
 
 test('errors, wrong node counts, foreign adapters and missing isolation fail a sample', () => {
